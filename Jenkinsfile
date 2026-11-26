@@ -11,7 +11,7 @@ pipeline {
 
         stage('Checkout') {
             steps {
-                echo 'Checking out DeployX source code...'
+                echo 'Checking out DeployX source code for deploy-x'
                 checkout scm
             }
         }
