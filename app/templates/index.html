@@ -394,6 +394,10 @@ const branch = document.createElement("div");
 branch.style.cssText = "margin-top:6px;color:#91a0b7;";
 branch.textContent = "Branch: " + repo.branch;
 
+const repositoryActions = document.createElement("div");
+repositoryActions.style.cssText =
+    "display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;";
+
 const detectButton = document.createElement("button");
 detectButton.type = "button";
 detectButton.textContent = "Detect Project";
@@ -807,22 +811,68 @@ runPipelineButton.addEventListener("click", async () => {
 });
 
 
+const removeRepositoryButton = document.createElement("button");
+removeRepositoryButton.type = "button";
+removeRepositoryButton.textContent = "Remove from DeployX";
+removeRepositoryButton.style.cssText =
+    "padding:8px 14px;background:#991b1b;color:white;border:0;border-radius:6px;cursor:pointer;";
+removeRepositoryButton.addEventListener("click", async () => {
+    const approved = window.confirm(
+        "Remove '" + repo.name + "' from DeployX?\n\n" +
+        "This removes its DeployX registration and local Git checkout. " +
+        "It does NOT delete the GitHub repository. Docker images, running " +
+        "deployment containers, generated artifacts and pipeline history are preserved."
+    );
+    if (!approved) return;
+
+    removeRepositoryButton.disabled = true;
+    removeRepositoryButton.textContent = "Removing...";
+    try {
+        const response = await fetch(
+            "/api/repositories/" + repo.id,
+            { method: "DELETE" }
+        );
+        const data = await response.json();
+        if (!response.ok) {
+            throw new Error(data.error || "Could not remove repository.");
+        }
+
+        message.textContent =
+            data.message + " GitHub source and deployment data were preserved.";
+        await loadRepositories();
+        if (typeof loadPipelineStats === "function") loadPipelineStats();
+        if (typeof loadPipelineHistory === "function") loadPipelineHistory();
+    } catch (error) {
+        message.textContent = error.message || "Repository removal failed.";
+        removeRepositoryButton.disabled = false;
+        removeRepositoryButton.textContent = "Remove from DeployX";
+    }
+});
+
+[
+    detectButton,
+    checkoutButton,
+    configButton,
+    testButton,
+    buildButton,
+    imageBuildButton,
+    runPipelineButton,
+    removeRepositoryButton
+].forEach(button => {
+    button.style.margin = "0";
+    repositoryActions.appendChild(button);
+});
+
 details.append(
     link,
     branch,
-    detectButton,
+    repositoryActions,
     detectionResult,
-    checkoutButton,
     checkoutResult,
-    configButton,
     configResult,
-    testButton,
     testResult,
-    buildButton,
     buildResult,
-    imageBuildButton,
     imageBuildResult,
-    runPipelineButton,
     pipelineResult
 );
 
@@ -1245,6 +1295,18 @@ async function navRenderRepositories() {
                         "/api/repositories/" + repo.id + "/deploy-image",
                         { method: "POST" }
                     )
+                },
+                {
+                    label: "Remove from DeployX",
+                    confirm: (
+                        "Remove '" + repo.name + "' from DeployX? This removes only the DeployX registration and local checkout. " +
+                        "It does NOT delete GitHub. Docker images, running containers, generated artifacts and pipeline history are preserved."
+                    ),
+                    refreshRepositories: true,
+                    run: () => navRequest(
+                        "/api/repositories/" + repo.id,
+                        { method: "DELETE" }
+                    )
                 }
             ];
 
@@ -1299,6 +1361,12 @@ async function navRenderRepositories() {
                             download.style.cssText =
                                 "display:block;margin-top:8px;color:#60a5fa;";
                             result.appendChild(download);
+                        }
+
+                        if (action.refreshRepositories) {
+                            await navRenderRepositories();
+                            navRefreshHistory();
+                            return;
                         }
 
                         navRefreshHistory();
