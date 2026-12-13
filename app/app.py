@@ -647,6 +647,134 @@ def generate_repository_configs(repository_id):
     return jsonify(result), http_status
 
 
+@app.post("/api/repositories/<int:repository_id>/deploy-image")
+def deploy_repository_image(repository_id):
+    repo = get_repository(repository_id)
+    if repo is None:
+        return jsonify({"error": "Repository not found."}), 404
+
+    repo_name = get_repository_folder(repo["url"])
+    repository_path = os.path.join(REPOSITORIES_PATH, repo_name)
+    if not os.path.isdir(repository_path):
+        return jsonify({"error": "Repository has not been checked out yet."}), 404
+
+    with get_db() as db:
+        image_run = db.execute(
+            """
+            SELECT id, logs
+            FROM pipeline_runs
+            WHERE repository_id = ?
+              AND stage = 'image_build'
+              AND status = 'success'
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (repository_id,)
+        ).fetchone()
+
+        config_run = db.execute(
+            """
+            SELECT id, logs
+            FROM pipeline_runs
+            WHERE repository_id = ?
+              AND stage = 'config_generation'
+              AND status = 'success'
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (repository_id,)
+        ).fetchone()
+
+    if image_run is None:
+        return jsonify({
+            "error": "No successful Docker image build found. Build the image first."
+        }), 409
+
+    if config_run is None:
+        return jsonify({
+            "error": "No successful deployment configuration found. Generate configs first."
+        }), 409
+
+    try:
+        image_result = json.loads(image_run["logs"])
+        config_result = json.loads(config_run["logs"])
+    except (ValueError, TypeError):
+        return jsonify({"error": "Previous build or configuration records are invalid."}), 500
+
+    expected_image = f"deployx/{repo_name.lower()}:latest"
+    if image_result.get("image") != expected_image:
+        return jsonify({
+            "error": "The latest successful image record does not match this repository."
+        }), 409
+
+    ports = config_result.get("ports")
+    container_port = ports.get("application_container_port") if isinstance(ports, dict) else None
+    if (
+        isinstance(container_port, bool)
+        or not isinstance(container_port, int)
+        or not 1 <= container_port <= 65535
+    ):
+        return jsonify({
+            "error": "Generated configuration does not contain a valid application port."
+        }), 409
+
+    started = datetime.now(timezone.utc)
+    with get_db() as db:
+        cursor = db.execute(
+            """
+            INSERT INTO pipeline_runs (
+                repository_id, repository_name, branch,
+                stage, status, started_at, logs
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                repo["id"], repo["name"], repo["branch"],
+                "image_deployment", "running", started.isoformat(),
+                f"Deploying {expected_image} from image build run #{image_run['id']}."
+            )
+        )
+        deployment_run_id = cursor.lastrowid
+
+    response, http_status = worker_post(
+        "deploy-image",
+        {
+            "repository": repo_name,
+            "container_port": container_port,
+        },
+        timeout=100
+    )
+    result = response.get_json(silent=True) or {
+        "error": "No valid response from deployment worker."
+    }
+
+    successful = http_status == 200 and result.get("status") == "success"
+    finished = datetime.now(timezone.utc)
+    duration = round((finished - started).total_seconds(), 2)
+
+    with get_db() as db:
+        db.execute(
+            """
+            UPDATE pipeline_runs
+            SET status = ?, stage = ?, finished_at = ?,
+                duration_seconds = ?, logs = ?
+            WHERE id = ?
+            """,
+            (
+                "success" if successful else "failed",
+                "deployed" if successful else "image_deploy_failed",
+                finished.isoformat(), duration,
+                json.dumps(result)[:10000], deployment_run_id
+            )
+        )
+
+    result["deployment_run_id"] = deployment_run_id
+    result["source_image_run_id"] = image_run["id"]
+    result["pipeline_status"] = "success" if successful else "failed"
+    result["duration_seconds"] = duration
+    return jsonify(result), http_status
+
+
 @app.post("/api/repositories/<int:repository_id>/build-image")
 def build_repository_image(repository_id):
     repo = get_repository(repository_id)
