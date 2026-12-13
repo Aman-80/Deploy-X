@@ -164,8 +164,17 @@ class WorkerHandler(BaseHTTPRequestHandler):
             return None, {"error": "Managed deployment container not found."}, 404
 
         try:
-            inspected = json.loads(result.stdout)[0]
+            inspected_data = json.loads(result.stdout)
+            if isinstance(inspected_data, list):
+                inspected = inspected_data[0] if inspected_data else None
+            elif isinstance(inspected_data, dict):
+                inspected = inspected_data
+            else:
+                inspected = None
         except (ValueError, TypeError, IndexError):
+            inspected = None
+
+        if not isinstance(inspected, dict):
             return None, {"error": "Docker returned invalid container inspection data."}, 502
 
         labels = inspected.get("Config", {}).get("Labels") or {}
