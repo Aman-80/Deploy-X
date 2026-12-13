@@ -588,6 +588,65 @@ buildResult.append(summary, downloadLink);
 });
 
 
+const imageBuildButton = document.createElement("button");
+imageBuildButton.type = "button";
+imageBuildButton.textContent = "Build Docker Image";
+imageBuildButton.style.cssText =
+    "margin:12px 8px 0 0;padding:8px 14px;background:#6d28d9;color:white;border:0;border-radius:6px;cursor:pointer;";
+
+const imageBuildResult = document.createElement("div");
+imageBuildResult.style.cssText =
+    "margin-top:10px;color:#91a0b7;font-size:13px;overflow-wrap:anywhere;";
+
+imageBuildButton.addEventListener("click", async () => {
+    const approved = window.confirm(
+        "Docker image builds execute instructions in this repository's Dockerfile " +
+        "and may download dependencies. Continue with the image build?"
+    );
+    if (!approved) return;
+
+    imageBuildButton.disabled = true;
+    imageBuildButton.textContent = "Building Image...";
+    imageBuildResult.textContent =
+        "Building in the isolated DeployX Docker builder. This can take several minutes.";
+
+    try {
+        const response = await fetch(
+            "/api/repositories/" + repo.id + "/build-image",
+            { method: "POST" }
+        );
+        const data = await response.json();
+
+        if (!response.ok || data.status !== "success") {
+            throw new Error(
+                data.error || data.details || data.message ||
+                "Docker image build failed."
+            );
+        }
+
+        imageBuildResult.textContent =
+            "Image: " + data.image + " | ID: " + data.image_id +
+            " | Context files: " + data.build_context_files +
+            " | Excluded: " + data.excluded_files +
+            " | Run #" + data.run_id +
+            " | Duration: " + data.duration_seconds + "s";
+
+        if (typeof loadPipelineStats === "function") {
+            loadPipelineStats();
+        }
+        if (typeof loadPipelineHistory === "function") {
+            loadPipelineHistory();
+        }
+    } catch (error) {
+        imageBuildResult.textContent =
+            error.message || "Could not build the Docker image.";
+    } finally {
+        imageBuildButton.disabled = false;
+        imageBuildButton.textContent = "Build Docker Image";
+    }
+});
+
+
 const runPipelineButton = document.createElement("button");
 runPipelineButton.type = "button";
 runPipelineButton.textContent = "Run Full Pipeline";
@@ -708,6 +767,8 @@ details.append(
     testResult,
     buildButton,
     buildResult,
+    imageBuildButton,
+    imageBuildResult,
     runPipelineButton,
     pipelineResult
 );
@@ -1047,27 +1108,35 @@ async function navRenderRepositories() {
                 {
                     label: "Detect",
                     run: () => navRequest(
-                        `/api/repositories/${repo.id}/detect`
+                        "/api/repositories/" + repo.id + "/detect"
                     )
                 },
                 {
                     label: "Checkout",
                     run: () => navRequest(
-                        `/api/repositories/${repo.id}/checkout`,
+                        "/api/repositories/" + repo.id + "/checkout",
                         { method: "POST" }
                     )
                 },
                 {
                     label: "Test",
                     run: () => navRequest(
-                        `/api/repositories/${repo.id}/test`,
+                        "/api/repositories/" + repo.id + "/test",
                         { method: "POST" }
                     )
                 },
                 {
                     label: "Build ZIP",
                     run: () => navRequest(
-                        `/api/repositories/${repo.id}/build`,
+                        "/api/repositories/" + repo.id + "/build",
+                        { method: "POST" }
+                    )
+                },
+                {
+                    label: "Build Image",
+                    confirm: "Docker image builds execute the repository Dockerfile and may download dependencies. Continue?",
+                    run: () => navRequest(
+                        "/api/repositories/" + repo.id + "/build-image",
                         { method: "POST" }
                     )
                 }
@@ -1075,6 +1144,8 @@ async function navRenderRepositories() {
 
             for (const action of actionsToCreate) {
                 actions.appendChild(navButton(action.label, async event => {
+                    if (action.confirm && !window.confirm(action.confirm)) return;
+
                     const button = event.currentTarget;
                     button.disabled = true;
                     result.replaceChildren();
@@ -1084,10 +1155,13 @@ async function navRenderRepositories() {
                         const data = await action.run();
                         result.replaceChildren();
 
-                        const summary = data.project_type
-                            ? `Project: ${data.project_type}; Language: ${data.language}`
-                            : data.message ||
-                              `Status: ${data.pipeline_status || data.status || "completed"}`;
+                        const summary = data.image
+                            ? "Docker image: " + data.image + " · Image ID: " +
+                              data.image_id + " · Run #" + data.run_id
+                            : data.project_type
+                                ? `Project: ${data.project_type}; Language: ${data.language}`
+                                : data.message ||
+                                  `Status: ${data.pipeline_status || data.status || "completed"}`;
 
                         navShowMessage(result, summary);
 
