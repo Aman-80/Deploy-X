@@ -3,6 +3,7 @@ import json
 import os
 import re
 import subprocess
+import shutil
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -104,7 +105,85 @@ class WorkerHandler(BaseHTTPRequestHandler):
             self.handle_checkout()
             return
 
+        if route == "/remove-repository":
+            self.handle_remove_repository()
+            return
+
         send_json(self, 404, {"error": "Endpoint not found."})
+
+    def handle_remove_repository(self):
+        try:
+            data = self.read_json_body()
+            repo_name = data.get("repository", "")
+
+            if (
+                not isinstance(repo_name, str)
+                or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", repo_name)
+                or repo_name in {".", ".."}
+            ):
+                send_json(self, 400, {"error": "Invalid repository name."})
+                return
+
+            workspace = os.path.realpath(WORKSPACE)
+            candidate = os.path.join(workspace, repo_name)
+
+            if os.path.islink(candidate):
+                send_json(self, 409, {
+                    "error": "Repository checkout is a symbolic link. Refusing to remove it."
+                })
+                return
+
+            repository_path = os.path.realpath(candidate)
+            try:
+                inside_workspace = (
+                    os.path.commonpath([workspace, repository_path]) == workspace
+                )
+            except ValueError:
+                inside_workspace = False
+
+            if not inside_workspace:
+                send_json(self, 409, {
+                    "error": "Repository path is outside DeployX workspace."
+                })
+                return
+
+            checkout_removed = False
+            if os.path.exists(repository_path):
+                if (
+                    not os.path.isdir(repository_path)
+                    or not os.path.isdir(os.path.join(repository_path, ".git"))
+                ):
+                    send_json(self, 409, {
+                        "error": (
+                            "The local path is not a verified Git checkout. "
+                            "No files were removed."
+                        )
+                    })
+                    return
+
+                shutil.rmtree(repository_path)
+                checkout_removed = True
+
+            send_json(self, 200, {
+                "status": "success",
+                "repository": repo_name,
+                "checkout_removed": checkout_removed,
+                "message": (
+                    "Local repository checkout removed."
+                    if checkout_removed
+                    else "No local checkout existed; registration can be removed."
+                ),
+            })
+
+        except OSError:
+            send_json(self, 500, {
+                "error": "Could not safely remove the local repository checkout."
+            })
+        except (ValueError, UnicodeDecodeError):
+            send_json(self, 400, {"error": "Invalid JSON request."})
+        except Exception:
+            send_json(self, 500, {"error": "Repository removal failed."})
+
 
     def handle_checkout(self):
         try:
