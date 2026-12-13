@@ -1199,6 +1199,14 @@ async function navRenderRepositories() {
                         { method: "POST" }
                     )
                 }
+,                {
+                    label: "Deploy Image",
+                    confirm: "This starts a container from the latest successful image and publishes it on localhost. Continue?",
+                    run: () => navRequest(
+                        "/api/repositories/" + repo.id + "/deploy-image",
+                        { method: "POST" }
+                    )
+                }
             ];
 
             for (const action of actionsToCreate) {
@@ -1214,10 +1222,14 @@ async function navRenderRepositories() {
                         const data = await action.run();
                         result.replaceChildren();
 
-                        const summary = data.image
-                            ? "Docker image: " + data.image + " · Image ID: " +
-                              data.image_id + " · Run #" + data.run_id
-                            : Array.isArray(data.generated_files)
+                        const summary = data.deployment_url
+                            ? "Container: " + data.container + " · " +
+                              data.state + " · " + data.health + " · Run #" +
+                              data.deployment_run_id
+                            : data.image
+                                ? "Docker image: " + data.image + " · Image ID: " +
+                                  data.image_id + " · Run #" + data.run_id
+                                : Array.isArray(data.generated_files)
                                 ? "Generated " + data.generated_files.length +
                                   " deployment files in " + data.output_directory
                                 : data.project_type
@@ -1226,6 +1238,18 @@ async function navRenderRepositories() {
                                   `Status: ${data.pipeline_status || data.status || "completed"}`;
 
                         navShowMessage(result, summary);
+
+                        if (data.deployment_url) {
+                            const deploymentLink = navElement(
+                                "a", "Open deployed application: " + data.deployment_url
+                            );
+                            deploymentLink.href = data.deployment_url;
+                            deploymentLink.target = "_blank";
+                            deploymentLink.rel = "noopener noreferrer";
+                            deploymentLink.style.cssText =
+                                "display:block;margin-top:8px;color:#60a5fa;";
+                            result.appendChild(deploymentLink);
+                        }
 
                         if (data.artifact && data.run_id) {
                             const download = navElement(
@@ -1272,7 +1296,7 @@ async function navRenderRuns(view) {
 
         const visibleRuns = view === "deployments"
             ? runs.filter(run =>
-                ["deployed", "deploy_failed", "deployment"].includes(run.stage)
+                ["deployed", "deploy_failed", "deployment", "image_deployment", "image_deploy_failed"].includes(run.stage)
             )
             : runs;
 
