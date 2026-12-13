@@ -517,21 +517,30 @@ class WorkerHandler(BaseHTTPRequestHandler):
             container_name = f"deployx-app-{repo_name.lower()}"
 
             existing = subprocess.run(
-                ["docker", "inspect", container_name],
+                [
+                    "docker", "inspect", "--format",
+                    '{{index .Config.Labels "com.deployx.managed"}}|'
+                    '{{index .Config.Labels "com.deployx.repository"}}',
+                    container_name,
+                ],
                 capture_output=True,
                 text=True,
                 timeout=15,
                 check=False,
             )
-            if existing.returncode == 0:
-                send_json(self, 409, {
-                    "error": (
-                        f"Managed deployment container '{container_name}' already exists. "
-                        "Stop or remove the existing deployment before redeploying."
-                    ),
-                    "container": container_name,
-                })
-                return
+            replacing_existing = existing.returncode == 0
+            if replacing_existing:
+                ownership = existing.stdout.strip().lower()
+                expected_owner = f"true|{repo_name.lower()}"
+                if ownership != expected_owner:
+                    send_json(self, 409, {
+                        "error": (
+                            f"Container name '{container_name}' is already used by a "
+                            "container that DeployX does not own. It was left untouched."
+                        ),
+                        "container": container_name,
+                    })
+                    return
 
             image_inspect = subprocess.run(
                 ["docker", "image", "inspect", image_tag, "--format", "{{.Id}}"],
@@ -547,6 +556,11 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 return
 
             image_id = image_inspect.stdout.strip()
+            candidate_name = (
+                f"{container_name}-candidate-{time.time_ns()}"
+                if replacing_existing
+                else container_name
+            )
             host_port = None
             run_result = None
 
@@ -588,7 +602,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
 
                 command = [
                     "docker", "run", "--detach",
-                    "--name", container_name,
+                    "--name", candidate_name,
                     "--restart", "unless-stopped",
                     "--label", "com.deployx.managed=true",
                     "--label", f"com.deployx.repository={repo_name}",
@@ -624,7 +638,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     [
                         "docker", "inspect", "--format",
                         "{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}",
-                        container_name,
+                        candidate_name,
                     ],
                     capture_output=True,
                     text=True,
@@ -640,8 +654,58 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 last_health = values[1] if len(values) > 1 else "unknown"
 
                 if last_state == "running" and last_health == "healthy":
+                    promotion_commands = []
+                    if replacing_existing:
+                        remove_old = subprocess.run(
+                            ["docker", "rm", "--force", container_name],
+                            capture_output=True,
+                            text=True,
+                            timeout=30,
+                            check=False,
+                        )
+                        if remove_old.returncode != 0:
+                            subprocess.run(
+                                ["docker", "rm", "--force", candidate_name],
+                                capture_output=True,
+                                text=True,
+                                timeout=30,
+                                check=False,
+                            )
+                            send_json(self, 502, {
+                                "error": "The new container is healthy, but the previous managed container could not be replaced.",
+                                "details": (remove_old.stderr or "")[-2000:],
+                            })
+                            return
+
+                        rename_result = subprocess.run(
+                            ["docker", "rename", candidate_name, container_name],
+                            capture_output=True,
+                            text=True,
+                            timeout=30,
+                            check=False,
+                        )
+                        if rename_result.returncode != 0:
+                            send_json(self, 502, {
+                                "error": "The old container was removed, but DeployX could not assign the stable container name to the new healthy container.",
+                                "candidate_container": candidate_name,
+                                "deployment_url": f"http://localhost:{host_port}",
+                                "details": (rename_result.stderr or "")[-2000:],
+                            })
+                            return
+
+                        promotion_commands.append({
+                            "label": "Promote healthy replacement container",
+                            "command": (
+                                "docker exec deployx-worker-api docker rename "
+                                + candidate_name + " " + container_name
+                            ),
+                            "status": "success",
+                            "executed": True,
+                            "result": "The new container passed its health check before the previous managed container was replaced.",
+                        })
+
                     docker_run_command = "docker exec deployx-worker-api " + " ".join(command)
-                    send_json(self, 200, {
+                    deployment_commands = [
                         "status": "success",
                         "container": container_name,
                         "image": image_tag,
@@ -692,7 +756,21 @@ class WorkerHandler(BaseHTTPRequestHandler):
                                 "executed": False,
                                 "result": "Restarts the deployed application container.",
                             },
-                        ],
+                        ]
+                    deployment_commands.extend(promotion_commands)
+                    send_json(self, 200, {
+                        "status": "success",
+                        "container": container_name,
+                        "image": image_tag,
+                        "image_id": image_id,
+                        "container_port": container_port,
+                        "host_port": host_port,
+                        "deployment_url": f"http://localhost:{host_port}",
+                        "state": last_state,
+                        "health": last_health,
+                        "replaced_existing": replacing_existing,
+                        "message": "Application container deployed and healthy.",
+                        "commands": deployment_commands,
                     })
                     return
 
@@ -702,15 +780,23 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 time.sleep(2)
 
             logs = subprocess.run(
-                ["docker", "logs", "--tail", "60", container_name],
+                ["docker", "logs", "--tail", "60", candidate_name],
                 capture_output=True,
                 text=True,
                 timeout=15,
                 check=False,
             )
+            if replacing_existing:
+                subprocess.run(
+                    ["docker", "rm", "--force", candidate_name],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
             send_json(self, 422, {
                 "status": "failed",
-                "error": "Deployment container did not become healthy.",
+                "error": "Deployment container did not become healthy. Any previous healthy managed container was preserved.",
                 "container": container_name,
                 "state": last_state,
                 "health": last_health,
