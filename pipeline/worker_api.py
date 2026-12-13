@@ -3,6 +3,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -414,17 +415,64 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 })
                 return
 
-            if not os.path.isdir(ARTIFACT_DIR):
+            artifact_root = os.path.realpath(ARTIFACT_DIR)
+            if (
+                not os.path.isdir(artifact_root)
+                or os.path.islink(ARTIFACT_DIR)
+            ):
                 send_json(self, 500, {
                     "error": "Persistent artifact storage is unavailable."
                 })
                 return
 
-            output_path = os.path.join(
-                ARTIFACT_DIR,
-                "generated-configs",
-                repo_name
-            )
+            generated_root = os.path.join(artifact_root, "generated-configs")
+            os.makedirs(generated_root, exist_ok=True)
+            generated_root = os.path.realpath(generated_root)
+
+            try:
+                root_is_safe = (
+                    os.path.commonpath(
+                        [artifact_root, generated_root]
+                    ) == artifact_root
+                )
+            except ValueError:
+                root_is_safe = False
+
+            if not root_is_safe or os.path.islink(
+                os.path.join(artifact_root, "generated-configs")
+            ):
+                send_json(self, 500, {
+                    "error": "Generated configuration storage path is unsafe."
+                })
+                return
+
+            output_path = os.path.join(generated_root, repo_name)
+            archived_path = None
+
+            # Preserve older generated bundles instead of making regeneration
+            # impossible or deleting user data. The latest bundle always lives
+            # at generated-configs/<repository>/ for the image builder.
+            if os.path.lexists(output_path):
+                if os.path.islink(output_path) or not os.path.isdir(output_path):
+                    send_json(self, 409, {
+                        "error": "Generated configuration path is not a safe directory."
+                    })
+                    return
+
+                if os.listdir(output_path):
+                    archive_root = os.path.join(generated_root, "_archive")
+                    os.makedirs(archive_root, exist_ok=True)
+                    if os.path.islink(archive_root):
+                        send_json(self, 409, {
+                            "error": "Generated configuration archive path is unsafe."
+                        })
+                        return
+
+                    archived_path = os.path.join(
+                        archive_root,
+                        f"{repo_name}-{time.time_ns()}"
+                    )
+                    os.rename(output_path, archived_path)
 
             env = os.environ.copy()
             env["PROJECT_PATH"] = project_path
@@ -444,7 +492,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 send_json(self, 500, {
                     "error": "Configuration generator returned invalid output.",
-                    "details": (result.stderr or result.stdout)[-2000:]
+                    "details": (result.stderr or result.stdout)[-2000:],
+                    "previous_bundle_archived": archived_path,
                 })
                 return
 
@@ -452,6 +501,27 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 result.returncode == 0
                 and output.get("status") == "success"
             )
+
+            if successful:
+                required_files = [
+                    os.path.join(output_path, "Dockerfile"),
+                    os.path.join(output_path, "source", "Dockerfile"),
+                ]
+                if any(
+                    os.path.islink(path) or not os.path.isfile(path)
+                    for path in required_files
+                ):
+                    send_json(self, 500, {
+                        "error": (
+                            "Configuration generation reported success, but the "
+                            "bundle is missing its root or source Dockerfile."
+                        ),
+                        "previous_bundle_archived": archived_path,
+                    })
+                    return
+
+            if archived_path:
+                output["previous_bundle_archived"] = archived_path
 
             send_json(
                 self,
