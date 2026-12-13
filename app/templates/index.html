@@ -961,7 +961,7 @@ async function loadPipelineHistory() {
                         (command.label || "Command") +
                             " · " + (command.status || "info").toUpperCase(),
                         command.command || command.copy_command || "",
-                        command.note || command.result || "",
+                        command.note || "",
                         {
                             environment: command.environment,
                             executedCommand: command.executed_command,
@@ -1407,9 +1407,13 @@ function navBuildCommandCard(title, command, description, options = {}) {
 
     if (options.result) {
         const result = navElement("p", "Result: " + options.result);
+        const resultColor = options.status === "failed"
+            ? "#fb7185"
+            : options.status === "success"
+                ? "#4ade80"
+                : "#91a0b7";
         result.style.cssText =
-            "margin-top:8px;color:" +
-            (options.status === "failed" ? "#fb7185" : "#4ade80") +
+            "margin-top:8px;color:" + resultColor +
             ";font-size:12px;line-height:1.6;overflow-wrap:anywhere;";
         card.appendChild(result);
     }
@@ -1497,6 +1501,21 @@ async function navRenderCommands() {
             title: "List Compose services",
             command: "docker compose ps -a",
             result: "Shows service container state and published ports."
+        },
+        {
+            title: "Stop DeployX services without deleting data",
+            command: "docker compose stop",
+            result: "Stops services but keeps containers and named volumes."
+        },
+        {
+            title: "Start previously stopped DeployX services",
+            command: "docker compose start",
+            result: "Starts existing service containers again."
+        },
+        {
+            title: "Remove DeployX containers and networks (keep named volumes)",
+            command: "docker compose down",
+            result: "Removes Compose containers and networks. Do not add -v unless you intentionally want to delete named-volume data."
         },
         {
             title: "Follow DeployX service logs",
@@ -1599,6 +1618,16 @@ async function navRenderCommands() {
             'Invoke-RestMethod -Method Post -Uri "' + base + "/" + action + '"';
 
         [
+            {
+                title: "Detect project type",
+                command: 'Invoke-RestMethod -Method Get -Uri "' + base + '/detect"',
+                result: "Identifies supported project files and framework."
+            },
+            {
+                title: "Checkout repository",
+                command: api("checkout"),
+                result: "Checks out the selected GitHub branch into DeployX persistent repository storage. Run only when the repository is not already checked out."
+            },
             {
                 title: "Validate project",
                 command: api("test"),
@@ -1736,7 +1765,7 @@ function navRenderRunCards(container, runs) {
                 const commandCard = navBuildCommandCard(
                     (command.label || "Command") + " · " + statusLabel,
                     command.command || command.copy_command || "",
-                    command.note || command.result || "",
+                    command.note || "",
                     {
                         environment: command.environment,
                         executedCommand: command.executed_command,
