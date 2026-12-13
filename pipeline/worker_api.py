@@ -388,7 +388,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
         try:
             data = self.read_json_body()
             action = data.get("action")
-            if action not in {"start", "stop", "restart"}:
+            if not isinstance(action, str) or action not in {"start", "stop", "restart"}:
                 send_json(self, 400, {
                     "error": "Action must be start, stop, or restart."
                 })
