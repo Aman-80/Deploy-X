@@ -315,17 +315,64 @@ class WorkerHandler(BaseHTTPRequestHandler):
         try:
             data = self.read_json_body()
             repo_name = data.get("repository", "")
-            project_path = self.get_repository_path(repo_name)
+            repository_path = self.get_repository_path(repo_name)
 
-            if project_path is None:
+            if repository_path is None:
                 send_json(self, 404, {
                     "error": "Valid Git repository not found in persistent storage."
                 })
                 return
 
+            # Prefer a Dockerfile supplied by the repository. If it is missing,
+            # use the reviewed source snapshot produced by /generate-configs.
+            project_path = repository_path
+            root_dockerfile = os.path.join(project_path, "Dockerfile")
+
+            if os.path.islink(root_dockerfile) or not os.path.isfile(root_dockerfile):
+                generated_root = os.path.realpath(
+                    os.path.join(ARTIFACT_DIR, "generated-configs")
+                )
+                generated_repo = os.path.join(generated_root, repo_name)
+                generated_source = os.path.join(generated_repo, "source")
+                resolved_source = os.path.realpath(generated_source)
+                generated_dockerfile = os.path.join(
+                    resolved_source, "Dockerfile"
+                )
+
+                try:
+                    source_is_inside_artifacts = (
+                        os.path.commonpath(
+                            [generated_root, resolved_source]
+                        ) == generated_root
+                    )
+                except ValueError:
+                    source_is_inside_artifacts = False
+
+                if (
+                    os.path.islink(generated_repo)
+                    or os.path.islink(generated_source)
+                    or not source_is_inside_artifacts
+                    or not os.path.isdir(resolved_source)
+                    or os.path.islink(generated_dockerfile)
+                    or not os.path.isfile(generated_dockerfile)
+                ):
+                    send_json(self, 409, {
+                        "error": (
+                            "No root-level Dockerfile was found. Generate deployment "
+                            "configurations first, then review the generated Dockerfile."
+                        )
+                    })
+                    return
+
+                project_path = resolved_source
+
             result = subprocess.run(
-                ["python", "/pipeline/build_image.py"],
-                env={**os.environ, "PROJECT_PATH": project_path},
+                [ "python", "/pipeline/build_image.py" ],
+                env={
+                    **os.environ,
+                    "PROJECT_PATH": project_path,
+                    "IMAGE_NAME": repo_name,
+                },
                 capture_output=True,
                 text=True,
                 timeout=930,
