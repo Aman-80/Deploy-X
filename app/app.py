@@ -584,6 +584,69 @@ def build_repository(repository_id):
     return jsonify(result), http_status
 
 
+@app.post("/api/repositories/<int:repository_id>/build-image")
+def build_repository_image(repository_id):
+    repo = get_repository(repository_id)
+    if repo is None:
+        return jsonify({"error": "Repository not found."}), 404
+
+    repo_name = get_repository_folder(repo["url"])
+    repository_path = os.path.join(REPOSITORIES_PATH, repo_name)
+    if not os.path.isdir(repository_path):
+        return jsonify({"error": "Repository has not been checked out yet."}), 404
+
+    started = datetime.now(timezone.utc)
+    with get_db() as db:
+        cursor = db.execute(
+            """
+            INSERT INTO pipeline_runs (
+                repository_id, repository_name, branch,
+                stage, status, started_at, logs
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                repo["id"], repo["name"], repo["branch"],
+                "image_build", "running", started.isoformat(),
+                "Docker image build started in isolated builder."
+            )
+        )
+        run_id = cursor.lastrowid
+
+    response, http_status = worker_post(
+        "build-image",
+        {"repository": repo_name},
+        timeout=935
+    )
+    result = response.get_json(silent=True) or {
+        "error": "No valid response from worker."
+    }
+    successful = http_status == 200 and result.get("status") == "success"
+    finished = datetime.now(timezone.utc)
+    duration = round((finished - started).total_seconds(), 2)
+
+    with get_db() as db:
+        db.execute(
+            """
+            UPDATE pipeline_runs
+            SET status = ?, stage = ?, finished_at = ?,
+                duration_seconds = ?, logs = ?
+            WHERE id = ?
+            """,
+            (
+                "success" if successful else "failed",
+                "completed" if successful else "image_build_failed",
+                finished.isoformat(), duration,
+                json.dumps(result)[:10000], run_id
+            )
+        )
+
+    result["run_id"] = run_id
+    result["pipeline_status"] = "success" if successful else "failed"
+    result["duration_seconds"] = duration
+    return jsonify(result), http_status
+
+
 @app.post("/api/repositories")
 def add_repository():
     data = request.get_json(silent=True)
