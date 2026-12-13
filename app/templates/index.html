@@ -713,88 +713,160 @@ pipelineResult.style.cssText =
     "margin-top:10px;color:#91a0b7;font-size:13px;overflow-wrap:anywhere;";
 
 runPipelineButton.addEventListener("click", async () => {
+    const approved = window.confirm(
+        "Run the complete DeployX Docker pipeline? This checks out the selected branch, " +
+        "validates source, generates deployment files, builds a Docker image and starts " +
+        "an application container. Dockerfile instructions will execute. Continue?"
+    );
+    if (!approved) return;
+
     runPipelineButton.disabled = true;
     buildButton.disabled = true;
     runPipelineButton.textContent = "Pipeline Running...";
-    pipelineResult.textContent = "Step 1/3: Testing project...";
+    pipelineResult.replaceChildren();
+    pipelineResult.style.color = "#91a0b7";
+
+    const stages = [
+        "Checkout repository",
+        "Detect project",
+        "Validate project",
+        "Generate deployment configs",
+        "Build Docker image",
+        "Deploy container and verify health"
+    ];
+    let currentStage = 0;
+
+    const showStage = (index, message) => {
+        currentStage = index;
+        pipelineResult.replaceChildren();
+
+        const heading = document.createElement("div");
+        heading.style.cssText = "font-weight:600;color:#93c5fd;";
+        heading.textContent = "Step " + (index + 1) + "/" + stages.length +
+            " · " + stages[index];
+
+        const detail = document.createElement("p");
+        detail.style.cssText = "margin-top:6px;color:#91a0b7;font-size:13px;";
+        detail.textContent = message;
+
+        pipelineResult.append(heading, detail);
+    };
+
+    const requestJson = async (url, options = {}) => {
+        const response = await fetch(url, options);
+        let data = {};
+        try {
+            data = await response.json();
+        } catch {
+            throw new Error("DeployX returned an invalid response.");
+        }
+        if (!response.ok) {
+            throw new Error(
+                data.error || data.details || data.message ||
+                "Request failed with HTTP " + response.status
+            );
+        }
+        return data;
+    };
+
+    const post = url => requestJson(url, { method: "POST" });
 
     try {
-        // STEP 1: TEST
-        const testResponse = await fetch(
-            `/api/repositories/${repo.id}/test`,
-            { method: "POST" }
-        );
-        const testData = await testResponse.json();
+        const base = "/api/repositories/" + repo.id;
 
-        if (!testResponse.ok || testData.status !== "passed") {
+        showStage(0, "Checking whether the selected Git branch is already checked out...");
+        const checkoutData = await post(base + "/checkout");
+
+        showStage(1, "Identifying the application framework and source files...");
+        const detectData = await requestJson(base + "/detect");
+        if (!detectData.project_type || detectData.project_type === "unknown") {
             throw new Error(
-                "Test failed: " +
-                (testData.error || "Project validation did not pass.")
+                "Project detection could not identify a supported application. " +
+                "Detected type: " + (detectData.project_type || "unknown")
             );
         }
 
-        pipelineResult.textContent =
-            "Test passed. Step 2/3: Building ZIP artifact...";
-
-        // STEP 2: BUILD
-        const buildResponse = await fetch(
-            `/api/repositories/${repo.id}/build`,
-            { method: "POST" }
-        );
-        const buildData = await buildResponse.json();
-
-        if (!buildResponse.ok || buildData.status !== "success") {
+        showStage(2, "Running the DeployX static source validation...");
+        const testData = await post(base + "/test");
+        if (testData.status !== "passed") {
             throw new Error(
-                "Build failed: " +
-                (buildData.error || buildData.message || "Unknown error.")
+                "Project validation failed: " +
+                (testData.error || "One or more source checks did not pass.")
             );
         }
 
-        pipelineResult.textContent =
-            "Build successful. Step 3/3: Deploying application...";
-
-        // STEP 3: DEPLOY THE SUCCESSFUL BUILD
-        const deployResponse = await fetch(
-            `/api/repositories/${repo.id}/deploy`,
-            {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ run_id: buildData.run_id })
-            }
-        );
-        const deployData = await deployResponse.json();
-
-        if (!deployResponse.ok || deployData.status !== "deployed") {
+        showStage(3, "Generating Dockerfile, Compose, Jenkins and deployment configuration...");
+        const configData = await post(base + "/generate-configs");
+        if (configData.status !== "success") {
             throw new Error(
-                "Deployment failed: " +
-                (deployData.error || deployData.message || "Unknown error.")
+                "Configuration generation failed: " +
+                (configData.error || configData.message || "Unknown error.")
+            );
+        }
+
+        showStage(4, "Building the application image with the isolated Docker builder...");
+        const imageData = await post(base + "/build-image");
+        if (imageData.status !== "success") {
+            throw new Error(
+                "Docker image build failed: " +
+                (imageData.error || imageData.message || "Unknown error.")
+            );
+        }
+
+        showStage(5, "Starting the application container and waiting for its health check...");
+        const deployData = await post(base + "/deploy-image");
+        if (deployData.status !== "success" || deployData.health !== "healthy") {
+            throw new Error(
+                "Container deployment did not become healthy: " +
+                (deployData.error || deployData.message || deployData.health || "Unknown error.")
             );
         }
 
         pipelineResult.replaceChildren();
+        pipelineResult.style.color = "#22c55e";
 
-        const successMessage = document.createElement("div");
-        successMessage.style.color = "#22c55e";
-        successMessage.textContent =
-            "PIPELINE SUCCESS — Test passed | Build: " +
-            buildData.artifact + " | Deployment run #" +
-            deployData.deployment_run_id;
+        const success = document.createElement("div");
+        success.style.cssText = "font-weight:700;color:#4ade80;";
+        success.textContent = "FULL PIPELINE SUCCESS — " + detectData.project_type +
+            " application deployed and healthy.";
 
-        const downloadLink = document.createElement("a");
-        downloadLink.href =
-            `/api/pipeline-runs/${buildData.run_id}/artifact`;
-        downloadLink.textContent = "Download ZIP Artifact";
-        downloadLink.download = buildData.artifact;
-        downloadLink.style.cssText =
-            "display:inline-block;margin-top:8px;color:#60a5fa;text-decoration:underline;";
+        const details = document.createElement("p");
+        details.style.cssText =
+            "margin-top:8px;color:#91a0b7;font-size:13px;line-height:1.7;";
+        details.textContent =
+            "Checkout: " + (checkoutData.status || "ready") +
+            " · Validation: " + testData.checked_count + " files" +
+            " · Configs: " + (configData.generated_files || []).length +
+            " files · Image: " + imageData.image +
+            " · Deployment Run #" + deployData.deployment_run_id +
+            " · Port: " + deployData.host_port;
 
-        pipelineResult.append(successMessage, downloadLink);
+        const appLink = document.createElement("a");
+        appLink.href = deployData.deployment_url;
+        appLink.target = "_blank";
+        appLink.rel = "noopener noreferrer";
+        appLink.textContent = "Open deployed application · " + deployData.deployment_url;
+        appLink.style.cssText =
+            "display:inline-block;margin-top:10px;color:#60a5fa;text-decoration:underline;";
+
+        pipelineResult.append(success, details, appLink);
 
     } catch (error) {
-        pipelineResult.textContent =
-            error.message || "Pipeline failed.";
+        pipelineResult.replaceChildren();
         pipelineResult.style.color = "#f87171";
 
+        const failure = document.createElement("div");
+        failure.style.cssText = "font-weight:600;color:#fb7185;";
+        failure.textContent =
+            "PIPELINE STOPPED · Step " + (currentStage + 1) + "/" +
+            stages.length + " · " + stages[currentStage];
+
+        const reason = document.createElement("p");
+        reason.style.cssText =
+            "margin-top:8px;color:#fca5a5;font-size:13px;line-height:1.6;";
+        reason.textContent = error.message || "Pipeline failed.";
+
+        pipelineResult.append(failure, reason);
     } finally {
         runPipelineButton.disabled = false;
         runPipelineButton.textContent = "Run Full Pipeline";
@@ -803,7 +875,6 @@ runPipelineButton.addEventListener("click", async () => {
         if (typeof loadPipelineStats === "function") {
             loadPipelineStats();
         }
-
         if (typeof loadPipelineHistory === "function") {
             loadPipelineHistory();
         }
