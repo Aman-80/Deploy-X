@@ -943,6 +943,40 @@ async function loadPipelineHistory() {
                 `Stage: ${run.stage} · Duration: ${duration} · ${date}`;
 
             card.append(heading, details);
+
+            if (Array.isArray(run.command_records) && run.command_records.length) {
+                const commandDetails = document.createElement("details");
+                commandDetails.style.marginTop = "10px";
+
+                const commandSummary = document.createElement("summary");
+                commandSummary.textContent =
+                    "Commands & Execution (" + run.command_records.length + ")";
+                commandSummary.style.cssText =
+                    "cursor:pointer;color:#93c5fd;font-size:12px;font-weight:600;";
+
+                commandDetails.appendChild(commandSummary);
+
+                run.command_records.forEach(command => {
+                    const commandCard = navBuildCommandCard(
+                        (command.label || "Command") +
+                            " · " + (command.status || "info").toUpperCase(),
+                        command.command || command.copy_command || "",
+                        command.note || command.result || "",
+                        {
+                            environment: command.environment,
+                            executedCommand: command.executed_command,
+                            result: command.result,
+                            status: command.status,
+                            copyable: command.copyable !== false
+                        }
+                    );
+                    commandCard.style.marginTop = "10px";
+                    commandDetails.appendChild(commandCard);
+                });
+
+                card.appendChild(commandDetails);
+            }
+
             history.appendChild(card);
         });
 
