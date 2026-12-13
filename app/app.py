@@ -339,6 +339,7 @@ def pipeline_run_commands(run):
                 f'--tag deployx/{repository_slug.lower()}:latest '
                 f'<temporary-safe-context>'
             ),
+            "copyable": False,
             "status": outcome,
             "executed": True,
             "result": (
