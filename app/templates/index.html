@@ -720,8 +720,17 @@ runPipelineButton.addEventListener("click", async () => {
     );
     if (!approved) return;
 
-    runPipelineButton.disabled = true;
-    buildButton.disabled = true;
+    const pipelineControls = [
+        detectButton,
+        checkoutButton,
+        configButton,
+        testButton,
+        buildButton,
+        imageBuildButton,
+        runPipelineButton,
+        removeRepositoryButton
+    ];
+    pipelineControls.forEach(control => { control.disabled = true; });
     runPipelineButton.textContent = "Pipeline Running...";
     pipelineResult.replaceChildren();
     pipelineResult.style.color = "#91a0b7";
@@ -868,9 +877,8 @@ runPipelineButton.addEventListener("click", async () => {
 
         pipelineResult.append(failure, reason);
     } finally {
-        runPipelineButton.disabled = false;
+        pipelineControls.forEach(control => { control.disabled = false; });
         runPipelineButton.textContent = "Run Full Pipeline";
-        buildButton.disabled = false;
 
         if (typeof loadPipelineStats === "function") {
             loadPipelineStats();
