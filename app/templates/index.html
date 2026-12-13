@@ -2132,6 +2132,16 @@ async function navRenderContainers() {
                         "/logs?tail=100"
                     );
                     logsOutput.textContent = logs.logs || "No application logs were returned.";
+                    (logs.commands || []).forEach(command => {
+                        const commandCard = navBuildCommandCard(
+                            command.label || "Log command",
+                            command.command || "",
+                            command.result || "",
+                            { status: command.status }
+                        );
+                        commandCard.style.marginTop = "10px";
+                        logsDetails.appendChild(commandCard);
+                    });
                     logsDetails.dataset.loaded = "true";
                     logsSummary.textContent = "Application logs · " + logs.tail + " lines";
                 } catch (error) {
@@ -2169,13 +2179,30 @@ async function navRenderContainers() {
                         }
                     );
                     await navRenderContainers();
-                    const notice = navElement(
+                    const notice = navElement("div", "");
+                    notice.style.cssText =
+                        "padding:12px;margin-bottom:12px;border:1px solid #263650;" +
+                        "border-radius:8px;background:#101a2d;";
+                    const noticeText = navElement(
                         "p",
                         deployment.repository + " " + action +
                         " successful · state: " + data.deployment.state +
                         " · health: " + data.deployment.health
                     );
-                    notice.style.cssText = "color:#4ade80;font-size:13px;margin-bottom:10px;";
+                    noticeText.style.color = "#4ade80";
+                    notice.appendChild(noticeText);
+
+                    (data.commands || []).forEach(command => {
+                        const commandCard = navBuildCommandCard(
+                            (command.label || "Executed command") +
+                                " · " + (command.status || "info").toUpperCase(),
+                            command.command || "",
+                            command.result || "",
+                            { status: command.status }
+                        );
+                        commandCard.style.marginTop = "10px";
+                        notice.appendChild(commandCard);
+                    });
                     navPanel.insertBefore(notice, navPanel.children[2] || null);
                 } catch (error) {
                     result.textContent = error.message;
