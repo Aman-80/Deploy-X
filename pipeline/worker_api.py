@@ -3,6 +3,8 @@ import json
 import os
 import re
 import subprocess
+import threading
+import time
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -20,6 +22,11 @@ def send_json(handler, status, payload):
     handler.send_header("Content-Length", str(len(body)))
     handler.end_headers()
     handler.wfile.write(body)
+
+
+DEPLOYMENT_LOCK = threading.Lock()
+DEPLOYMENT_PORT_START = 5002
+DEPLOYMENT_PORT_END = 5010
 
 
 class WorkerHandler(BaseHTTPRequestHandler):
@@ -84,6 +91,10 @@ class WorkerHandler(BaseHTTPRequestHandler):
 
         if route == "/build-image":
             self.handle_image_build()
+            return
+
+        if route == "/deploy-image":
+            self.handle_deploy_image()
             return
 
         if route == "/generate-configs":
@@ -401,6 +412,199 @@ class WorkerHandler(BaseHTTPRequestHandler):
             send_json(self, 400, {"error": "Invalid JSON request."})
         except Exception:
             send_json(self, 500, {"error": "Docker image build failed."})
+
+
+    def handle_deploy_image(self):
+        try:
+            data = self.read_json_body()
+            repo_name = data.get("repository", "")
+            container_port = data.get("container_port")
+
+            if (
+                not isinstance(repo_name, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", repo_name)
+            ):
+                send_json(self, 400, {"error": "Invalid repository name."})
+                return
+
+            if (
+                isinstance(container_port, bool)
+                or not isinstance(container_port, int)
+                or not 1 <= container_port <= 65535
+            ):
+                send_json(self, 400, {"error": "Invalid application container port."})
+                return
+
+            image_tag = f"deployx/{repo_name.lower()}:latest"
+            container_name = f"deployx-app-{repo_name.lower()}"
+
+            existing = subprocess.run(
+                ["docker", "inspect", container_name],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if existing.returncode == 0:
+                send_json(self, 409, {
+                    "error": (
+                        f"Managed deployment container '{container_name}' already exists. "
+                        "Stop or remove the existing deployment before redeploying."
+                    ),
+                    "container": container_name,
+                })
+                return
+
+            image_inspect = subprocess.run(
+                ["docker", "image", "inspect", image_tag, "--format", "{{.Id}}"],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            if image_inspect.returncode != 0:
+                send_json(self, 404, {
+                    "error": "Docker image not found. Build the image before deploying."
+                })
+                return
+
+            image_id = image_inspect.stdout.strip()
+            host_port = None
+            run_result = None
+
+            # Serialize port selection and container creation so two API
+            # requests cannot claim the same published port at the same time.
+            with DEPLOYMENT_LOCK:
+                for candidate in range(
+                    DEPLOYMENT_PORT_START,
+                    DEPLOYMENT_PORT_END + 1
+                ):
+                    occupied = subprocess.run(
+                        [
+                            "docker", "ps", "-aq",
+                            "--filter", f"publish={candidate}",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                        check=False,
+                    )
+                    if occupied.returncode != 0:
+                        send_json(self, 502, {
+                            "error": "Could not inspect Docker port usage.",
+                            "details": (occupied.stderr or "")[-2000:],
+                        })
+                        return
+                    if not occupied.stdout.strip():
+                        host_port = candidate
+                        break
+
+                if host_port is None:
+                    send_json(self, 503, {
+                        "error": (
+                            "No deployment ports are available. The configured "
+                            f"range is {DEPLOYMENT_PORT_START}-{DEPLOYMENT_PORT_END}."
+                        )
+                    })
+                    return
+
+                command = [
+                    "docker", "run", "--detach",
+                    "--name", container_name,
+                    "--restart", "unless-stopped",
+                    "--label", "com.deployx.managed=true",
+                    "--label", f"com.deployx.repository={repo_name}",
+                    "--publish", f"{host_port}:{container_port}",
+                    "--memory", "512m",
+                    "--cpus", "1.0",
+                    "--pids-limit", "256",
+                    "--security-opt", "no-new-privileges",
+                    image_tag,
+                ]
+
+                run_result = subprocess.run(
+                    command,
+                    capture_output=True,
+                    text=True,
+                    timeout=90,
+                    check=False,
+                )
+
+            if run_result.returncode != 0:
+                send_json(self, 422, {
+                    "error": "Docker could not start the deployment container.",
+                    "details": (run_result.stderr or run_result.stdout)[-4000:],
+                })
+                return
+
+            deadline = time.monotonic() + 75
+            last_state = "created"
+            last_health = "starting"
+
+            while time.monotonic() < deadline:
+                status_result = subprocess.run(
+                    [
+                        "docker", "inspect", "--format",
+                        "{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}",
+                        container_name,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+
+                if status_result.returncode != 0:
+                    break
+
+                values = status_result.stdout.strip().split("|", 1)
+                last_state = values[0] if values else "unknown"
+                last_health = values[1] if len(values) > 1 else "unknown"
+
+                if last_state == "running" and last_health == "healthy":
+                    send_json(self, 200, {
+                        "status": "success",
+                        "container": container_name,
+                        "image": image_tag,
+                        "image_id": image_id,
+                        "container_port": container_port,
+                        "host_port": host_port,
+                        "deployment_url": f"http://localhost:{host_port}",
+                        "state": last_state,
+                        "health": last_health,
+                        "message": "Application container deployed and healthy.",
+                    })
+                    return
+
+                if last_state in {"exited", "dead"} or last_health == "unhealthy":
+                    break
+
+                time.sleep(2)
+
+            logs = subprocess.run(
+                ["docker", "logs", "--tail", "60", container_name],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            send_json(self, 422, {
+                "status": "failed",
+                "error": "Deployment container did not become healthy.",
+                "container": container_name,
+                "state": last_state,
+                "health": last_health,
+                "host_port": host_port,
+                "logs": (logs.stdout or "")[-5000:],
+                "details": (logs.stderr or "")[-2000:],
+            })
+
+        except subprocess.TimeoutExpired:
+            send_json(self, 504, {"error": "Docker deployment operation timed out."})
+        except (ValueError, UnicodeDecodeError):
+            send_json(self, 400, {"error": "Invalid JSON request."})
+        except Exception:
+            send_json(self, 500, {"error": "Docker image deployment failed."})
 
 
     def handle_generate_configs(self):
