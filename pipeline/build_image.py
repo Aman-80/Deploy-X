@@ -21,8 +21,9 @@ def build_image():
         raise ValueError("Repository directory not found.")
 
     repo_name = PROJECT_PATH.name
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", repo_name):
-        raise ValueError("Invalid repository name for image tagging.")
+    image_name = os.environ.get("IMAGE_NAME", repo_name).strip().lower()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", image_name):
+        raise ValueError("Invalid image name for tagging.")
 
     dockerfile = PROJECT_PATH / "Dockerfile"
     if dockerfile.is_symlink() or not dockerfile.is_file():
@@ -31,7 +32,7 @@ def build_image():
             "configuration before building this repository."
         )
 
-    image_tag = f"deployx/{repo_name.lower()}:latest"
+    image_tag = f"deployx/{image_name}:latest"
 
     with tempfile.TemporaryDirectory(prefix="deployx-build-") as temporary:
         context = Path(temporary) / "context"
