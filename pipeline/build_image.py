@@ -81,6 +81,39 @@ def build_image():
             "excluded_files": copy_result["skipped_files"],
             "builder": "isolated-docker-in-docker",
             "message": "Docker image built successfully in the isolated DeployX builder.",
+            "commands": [
+                {
+                    "label": "Build Docker image",
+                    "command": (
+                        "docker exec -e PROJECT_PATH=" + str(PROJECT_PATH)
+                        + " -e IMAGE_NAME=" + image_name
+                        + " deployx-worker-api python /pipeline/build_image.py"
+                    ),
+                    "executed_command": " ".join(command),
+                    "status": "success",
+                    "executed": True,
+                    "result": (
+                        f"Image {image_tag} built successfully. "
+                        f"Context files: {copy_result['copied_files']}; "
+                        f"excluded files: {copy_result['skipped_files']}."
+                    ),
+                    "note": (
+                        "The repeatable command runs the same safe build script. "
+                        "The internal docker build uses a temporary sanitized context."
+                    ),
+                },
+                {
+                    "label": "Verify image",
+                    "command": (
+                        "docker exec deployx-worker-api docker image inspect "
+                        + image_tag + " --format \"Image: {{.RepoTags}} | ID: {{.Id}} | Size: {{.Size}} bytes\""
+                    ),
+                    "executed_command": "docker image inspect " + image_tag + " --format {{.Id}}",
+                    "status": "success",
+                    "executed": True,
+                    "result": "Docker image inspection returned an image ID.",
+                },
+            ],
         }
 
 
