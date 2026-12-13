@@ -62,8 +62,8 @@ services:
     command:
       - "--host=tcp://0.0.0.0:2375"
       - "--host=unix:///var/run/docker.sock"
-    # Publish only the sample app port to the local Windows host.
-    # Keep the unauthenticated Docker API (2375) internal to build-engine.
+    # Publish app deployment ports to the local Windows host only.
+    # Keep the unauthenticated Docker API (2375) unpublished on the host.
     ports:
       - "127.0.0.1:5002-5010:5002-5010"
     expose:
