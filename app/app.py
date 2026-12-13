@@ -218,27 +218,152 @@ def list_docker_containers():
             "details": str(error)
         }), 502
 
+def pipeline_run_commands(run):
+    """Return reproducible PowerShell and worker commands for a pipeline run."""
+    try:
+        payload = json.loads(run.get("logs") or "{}")
+    except (ValueError, TypeError):
+        payload = {}
+
+    if not isinstance(payload, dict):
+        payload = {}
+
+    recorded = payload.get("commands")
+    if isinstance(recorded, list) and recorded:
+        return recorded
+
+    stage = str(run.get("stage") or "").lower()
+    repository_id = run.get("repository_id")
+    repository_name = str(run.get("repository_name") or "repository")
+    repository_url = run.get("repository_url") or ""
+    repository_slug = get_repository_folder(repository_url) if repository_url else repository_name
+    project_path = f"/workspace/{repository_slug}"
+
+    if payload.get("deployment_url") or stage in {"deployed", "image_deployment", "image_deploy_failed"}:
+        action = "deploy-image"
+        worker_command = "docker run --detach (managed image deployment)"
+        environment = f"DOCKER_HOST=tcp://deployx-builder:2375; image=deployx/{repository_slug.lower()}:latest"
+        detail = (
+            f"Container: {payload.get('container', 'deployment container')}; "
+            f"URL: {payload.get('deployment_url', 'see deployment result')}; "
+            f"health: {payload.get('health', run.get('status', 'unknown'))}."
+        )
+    elif payload.get("image") or "image_build" in stage:
+        action = "build-image"
+        worker_command = "python /pipeline/build_image.py"
+        generated_source = f"/artifacts/generated-configs/{repository_slug}/source"
+        environment = (
+            f"PROJECT_PATH={generated_source}; IMAGE_NAME={repository_slug}; "
+            "DOCKER_HOST=tcp://deployx-builder:2375"
+        )
+        detail = (
+            f"Image: {payload.get('image', 'deployx/' + repository_slug.lower() + ':latest')}; "
+            f"image ID: {payload.get('image_id', 'see run logs')}."
+        )
+    elif payload.get("generated_files") or "config_generation" in stage:
+        action = "generate-configs"
+        worker_command = "python /pipeline/generate_configs.py"
+        environment = (
+            f"PROJECT_PATH={project_path}; "
+            f"GENERATED_CONFIG_PATH=/artifacts/generated-configs/{repository_slug}"
+        )
+        detail = (
+            f"Generated files: {', '.join(payload.get('generated_files', [])) or 'see run logs'}."
+        )
+    elif payload.get("artifact") or stage in {"build", "build_failed"}:
+        action = "build"
+        worker_command = "python /pipeline/build_project.py"
+        environment = f"PROJECT_PATH={project_path}"
+        detail = (
+            f"Artifact: {payload.get('artifact', 'see run logs')}; "
+            f"files: {payload.get('file_count', 'see run logs')}."
+        )
+    elif payload.get("checks") is not None or stage in {"validation", "validation_failed"}:
+        action = "test"
+        worker_command = "python /pipeline/test_project.py"
+        environment = f"PROJECT_PATH={project_path}"
+        detail = (
+            f"Checked: {payload.get('checked_count', len(payload.get('checks', [])))} file(s); "
+            f"validation status: {payload.get('status', run.get('status'))}."
+        )
+    else:
+        return []
+
+    replay_command = (
+        f'Invoke-RestMethod -Method Post -Uri '
+        f'"http://localhost:5001/api/repositories/{repository_id}/{action}"'
+    )
+    outcome = "success" if run.get("status") == "success" else (
+        "failed" if run.get("status") == "failed" else "ready"
+    )
+    commands = [
+        {
+            "label": "Repeat this action from PowerShell",
+            "command": replay_command,
+            "status": "ready",
+            "executed": False,
+            "result": "Re-runs the same operation through the DeployX dashboard API.",
+        },
+        {
+            "label": "Worker command",
+            "command": worker_command,
+            "environment": environment,
+            "status": outcome,
+            "executed": True,
+            "result": detail,
+        },
+    ]
+
+    if action == "build-image":
+        commands.append({
+            "label": "Docker image build operation",
+            "command": (
+                f'docker build --file <temporary-safe-context>/Dockerfile '
+                f'--tag deployx/{repository_slug.lower()}:latest '
+                f'<temporary-safe-context>'
+            ),
+            "status": outcome,
+            "executed": True,
+            "result": (
+                "DeployX copied a filtered source snapshot to a temporary build context, "
+                "then invoked Docker BuildKit. The temporary context is removed after the run; "
+                "use the PowerShell replay command to repeat it safely."
+            ),
+        })
+
+    return commands
+
+
 @app.get("/api/pipeline-runs")
 def list_pipeline_runs():
     with get_db() as db:
         rows = db.execute("""
             SELECT
-                id,
-                repository_id,
-                repository_name,
-                branch,
-                stage,
-                status,
-                started_at,
-                finished_at,
-                duration_seconds,
-                logs
+                pipeline_runs.id,
+                pipeline_runs.repository_id,
+                pipeline_runs.repository_name,
+                pipeline_runs.branch,
+                pipeline_runs.stage,
+                pipeline_runs.status,
+                pipeline_runs.started_at,
+                pipeline_runs.finished_at,
+                pipeline_runs.duration_seconds,
+                pipeline_runs.logs,
+                repositories.url AS repository_url
             FROM pipeline_runs
-            ORDER BY id DESC
+            LEFT JOIN repositories
+                ON repositories.id = pipeline_runs.repository_id
+            ORDER BY pipeline_runs.id DESC
             LIMIT 100
         """).fetchall()
 
-    return jsonify([dict(row) for row in rows]), 200
+    runs = []
+    for row in rows:
+        run = dict(row)
+        run["command_records"] = pipeline_run_commands(run)
+        runs.append(run)
+
+    return jsonify(runs), 200
 
 
 @app.get("/api/pipeline-runs/<int:run_id>/artifact")
