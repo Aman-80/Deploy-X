@@ -1557,7 +1557,7 @@ async function navRenderCommands() {
         const selected = repositories.find(repo => String(repo.id) === selector.value);
         if (!selected) return;
 
-        const slug = (selected.url.split("/").pop() || selected.name).replace(/\\.git$/i, "");
+        const slug = (selected.url.split("/").pop() || selected.name).replace(/\.git$/i, "");
         const image = "deployx/" + slug.toLowerCase() + ":latest";
         const container = "deployx-app-" + slug.toLowerCase();
         const base = "http://localhost:5001/api/repositories/" + selected.id;
