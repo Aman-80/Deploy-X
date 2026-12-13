@@ -1,4 +1,3 @@
-
 services:
   deployx-app:
     build:
@@ -38,12 +37,43 @@ services:
       dockerfile: Dockerfile
     container_name: deployx-worker-api
     working_dir: /workspace
+    environment:
+      DOCKER_HOST: "tcp://deployx-builder:2375"
+    networks:
+      - default
+      - build-engine
     volumes:
       - deployx-repos:/workspace
       - deployx-artifacts:/artifacts
     command: ["python", "/pipeline/worker_api.py"]
     expose:
       - "8000"
+    depends_on:
+      deployx-builder:
+        condition: service_healthy
+    restart: unless-stopped
+
+  deployx-builder:
+    image: docker:27-dind
+    container_name: deployx-builder
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    command:
+      - "--host=tcp://0.0.0.0:2375"
+      - "--host=unix:///var/run/docker.sock"
+    expose:
+      - "2375"
+    networks:
+      - build-engine
+    volumes:
+      - deployx-builder-data:/var/lib/docker
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
     restart: unless-stopped
 
   deployx-gui:
@@ -95,6 +125,7 @@ volumes:
   deployx-repos:
   deployx-artifacts:
   deployx-gui-data:
+  deployx-builder-data:
 
 networks:
   default:
@@ -102,3 +133,4 @@ networks:
     internal: true
   docker-backend:
     internal: true
+  build-engine:
