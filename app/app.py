@@ -1,7 +1,7 @@
 
 from flask import Flask, jsonify, render_template, request, send_file
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
@@ -100,6 +100,37 @@ def get_repository(repository_id):
         ).fetchone()
 
 
+def worker_get(endpoint, timeout=30):
+    worker_request = Request(
+        f"{WORKER_API_URL}/{endpoint}",
+        headers={"Accept": "application/json"},
+        method="GET"
+    )
+
+    try:
+        with urlopen(worker_request, timeout=timeout) as response:
+            result = json.loads(response.read().decode("utf-8"))
+            return jsonify(result), response.status
+
+    except HTTPError as error:
+        try:
+            result = json.loads(error.read().decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            result = {"error": "The DeployX worker request failed."}
+        return jsonify(result), error.code
+
+    except (URLError, TimeoutError, OSError) as error:
+        return jsonify({
+            "error": "Could not reach the DeployX worker.",
+            "details": str(error)
+        }), 502
+
+    except (ValueError, UnicodeDecodeError):
+        return jsonify({
+            "error": "The worker returned an invalid response."
+        }), 502
+
+
 def worker_post(endpoint, payload, timeout=65):
     body = json.dumps(payload).encode("utf-8")
 
@@ -158,6 +189,45 @@ def status():
         "repositories": count,
         "timestamp": datetime.now(timezone.utc).isoformat()
     })
+
+@app.get("/api/deployments")
+def list_managed_deployments():
+    return worker_get("deployments", timeout=45)
+
+
+@app.get("/api/deployments/<repo_name>/logs")
+def get_managed_deployment_logs(repo_name):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", repo_name):
+        return jsonify({"error": "Invalid repository name."}), 400
+
+    tail = request.args.get("tail", "100")
+    if not re.fullmatch(r"\d{1,3}", tail):
+        return jsonify({"error": "Log tail must be a number from 20 to 500."}), 400
+    if not 20 <= int(tail) <= 500:
+        return jsonify({"error": "Log tail must be a number from 20 to 500."}), 400
+
+    endpoint = (
+        f"deployments/{repo_name}/logs?"
+        + urlencode({"tail": tail})
+    )
+    return worker_get(endpoint, timeout=30)
+
+
+@app.post("/api/deployments/<repo_name>/action")
+def manage_deployment_action(repo_name):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", repo_name):
+        return jsonify({"error": "Invalid repository name."}), 400
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or data.get("action") not in {"start", "stop", "restart"}:
+        return jsonify({"error": "Action must be start, stop, or restart."}), 400
+
+    return worker_post(
+        f"deployments/{repo_name}/action",
+        {"action": data["action"]},
+        timeout=90
+    )
+
 
 @app.get("/api/containers")
 def list_docker_containers():
