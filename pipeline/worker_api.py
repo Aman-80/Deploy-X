@@ -310,8 +310,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     {
                         "label": "Sample container resource usage",
                         "command": (
-                            "docker exec deployx-worker-api docker stats --no-stream "
-                            "--filter label=com.deployx.managed=true"
+                            "docker exec deployx-worker-api sh -c "
+                            + "'ids=$(docker ps -q --filter label=com.deployx.managed=true); "
+                            + '[ -z "$ids" ] || docker stats --no-stream $ids'
                         ),
                         "status": "ready",
                         "executed": False,
