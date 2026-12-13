@@ -1972,113 +1972,335 @@ function navRenderRunCards(container, runs) {
 async function navRenderContainers() {
     navPanel.replaceChildren();
 
-    navPanel.appendChild(
-        navElement("h2", "Docker Containers", "section-title")
-    );
+    const header = navElement("div", "");
+    header.style.cssText =
+        "display:flex;align-items:center;justify-content:space-between;" +
+        "gap:12px;flex-wrap:wrap;";
+    header.appendChild(navElement("h2", "Deployment Manager", "section-title"));
 
-    const refreshButton = navButton(
-        "Refresh Containers",
-        async event => {
-            event.currentTarget.disabled = true;
-            event.currentTarget.textContent = "Refreshing...";
-            await navRenderContainers();
-        }
-    );
+    const refreshButton = navButton("Refresh", async event => {
+        event.currentTarget.disabled = true;
+        event.currentTarget.textContent = "Refreshing...";
+        await navRenderContainers();
+    }, true);
+    header.appendChild(refreshButton);
+    navPanel.appendChild(header);
 
-    navPanel.appendChild(refreshButton);
+    const intro = navElement(
+        "p",
+        "Manage application containers created by DeployX. Only containers carrying the DeployX managed label appear here."
+    );
+    intro.style.cssText = "color:#91a0b7;font-size:13px;line-height:1.6;margin-top:6px;";
+    navPanel.appendChild(intro);
+
+    const deploymentSection = navElement("section", "");
+    deploymentSection.style.marginTop = "14px";
+    navPanel.appendChild(deploymentSection);
 
     try {
-        const [healthResponse, statusResponse, dockerResponse] =
-            await Promise.all([
-                navRequest("/health"),
-                navRequest("/api/status"),
-                navRequest("/api/containers")
-            ]);
+        const response = await navRequest("/api/deployments");
+        const deployments = response.deployments || [];
+        const running = deployments.filter(item => item.state === "running").length;
+        const stopped = deployments.length - running;
+        const healthy = deployments.filter(item => item.health === "healthy").length;
 
-        navPanel.appendChild(navCard(
+        const totals = navElement("div", "");
+        totals.style.cssText =
+            "display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));" +
+            "gap:10px;margin:12px 0 18px;";
+        [
+            ["Managed apps", deployments.length],
+            ["Running", running],
+            ["Stopped / exited", stopped],
+            ["Healthy", healthy]
+        ].forEach(([label, value]) => {
+            const stat = navCard(label, String(value));
+            stat.style.marginTop = "0";
+            totals.appendChild(stat);
+        });
+        deploymentSection.appendChild(totals);
+
+        if (!deployments.length) {
+            const empty = navCard(
+                "No managed deployments yet",
+                "Run Full Pipeline or Deploy Image from a connected repository. Successfully deployed applications will appear here."
+            );
+            deploymentSection.appendChild(empty);
+        }
+
+        deployments.forEach(deployment => {
+            const isRunning = deployment.state === "running";
+            const healthLabel = deployment.health || "unknown";
+            const title = deployment.repository || deployment.name;
+            const card = navCard(
+                title,
+                "Container: " + deployment.name +
+                " · ID: " + deployment.container_id
+            );
+            card.style.marginTop = "12px";
+
+            const statusRow = navElement("div", "");
+            statusRow.style.cssText =
+                "display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;";
+
+            const stateBadge = navElement(
+                "strong",
+                (isRunning ? "● RUNNING" : "● " + String(deployment.state).toUpperCase())
+            );
+            stateBadge.style.cssText =
+                "font-size:12px;color:" + (isRunning ? "#4ade80" : "#fbbf24") + ";";
+
+            const healthBadge = navElement("span", "Health: " + healthLabel);
+            healthBadge.style.cssText =
+                "font-size:12px;color:" +
+                (healthLabel === "healthy" ? "#4ade80" :
+                    healthLabel === "unhealthy" ? "#fb7185" : "#91a0b7") + ";";
+
+            statusRow.append(stateBadge, healthBadge);
+            card.appendChild(statusRow);
+
+            const image = navElement("p", "Image: " + deployment.image);
+            image.style.cssText =
+                "margin-top:8px;color:#91a0b7;font-size:12px;overflow-wrap:anywhere;";
+            card.appendChild(image);
+
+            const ports = deployment.ports || [];
+            if (ports.length) {
+                const portRow = navElement("div", "Published ports:");
+                portRow.style.cssText = "margin-top:8px;font-size:12px;color:#91a0b7;";
+                ports.forEach(port => {
+                    const link = navElement(
+                        "a",
+                        "localhost:" + port.host_port + " → " + port.container_port
+                    );
+                    link.href = port.url;
+                    link.target = "_blank";
+                    link.rel = "noopener noreferrer";
+                    link.style.cssText =
+                        "display:inline-block;margin:4px 10px 0 0;color:#60a5fa;";
+                    portRow.appendChild(link);
+                });
+                card.appendChild(portRow);
+            } else {
+                const noPorts = navElement("p", "No published application port.");
+                noPorts.style.cssText = "margin-top:8px;color:#91a0b7;font-size:12px;";
+                card.appendChild(noPorts);
+            }
+
+            const stats = deployment.stats || {};
+            const resourceRow = navElement("div", "");
+            resourceRow.style.cssText =
+                "display:flex;gap:12px;flex-wrap:wrap;margin-top:12px;padding:10px;" +
+                "border:1px solid #263650;border-radius:8px;background:#0b1424;";
+            [
+                ["CPU", stats.cpu_percent || "N/A"],
+                ["Memory", stats.memory_usage || "N/A"],
+                ["Memory %", stats.memory_percent || "N/A"]
+            ].forEach(([label, value]) => {
+                const metric = navElement("span", label + ": " + value);
+                metric.style.cssText = "font-size:12px;color:#cbd5e1;";
+                resourceRow.appendChild(metric);
+            });
+            card.appendChild(resourceRow);
+
+            const actions = navElement("div", "");
+            actions.style.cssText =
+                "display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;";
+
+            const result = navElement("p", "");
+            result.setAttribute("aria-live", "polite");
+            result.style.cssText = "margin-top:8px;font-size:12px;";
+
+            const logsDetails = document.createElement("details");
+            logsDetails.style.marginTop = "12px";
+            const logsSummary = navElement("summary", "Application logs");
+            logsSummary.style.cssText = "cursor:pointer;color:#93c5fd;font-size:13px;";
+            const logsOutput = navElement("pre", "Open this section to load the latest logs.");
+            logsOutput.style.cssText =
+                "margin-top:8px;padding:12px;max-height:360px;overflow:auto;" +
+                "white-space:pre-wrap;overflow-wrap:anywhere;background:#080f1d;" +
+                "border:1px solid #263650;border-radius:8px;color:#cbd5e1;" +
+                "font-size:11px;line-height:1.5;";
+            logsDetails.append(logsSummary, logsOutput);
+            logsDetails.addEventListener("toggle", async () => {
+                if (!logsDetails.open || logsDetails.dataset.loaded === "true") return;
+                logsSummary.textContent = "Loading logs...";
+                try {
+                    const logs = await navRequest(
+                        "/api/deployments/" +
+                        encodeURIComponent(deployment.repository) +
+                        "/logs?tail=100"
+                    );
+                    logsOutput.textContent = logs.logs || "No application logs were returned.";
+                    logsDetails.dataset.loaded = "true";
+                    logsSummary.textContent = "Application logs · " + logs.tail + " lines";
+                } catch (error) {
+                    logsOutput.textContent = error.message;
+                    logsSummary.textContent = "Application logs · retry by closing and reopening";
+                }
+            });
+
+            const runAction = async (action, button) => {
+                if (
+                    action === "stop" &&
+                    !window.confirm("Stop the " + deployment.repository + " application?")
+                ) return;
+
+                if (
+                    action === "restart" &&
+                    !window.confirm("Restart the " + deployment.repository + " application?")
+                ) return;
+
+                Array.from(actions.querySelectorAll("button")).forEach(item => {
+                    item.disabled = true;
+                });
+                button.textContent = action === "stop" ? "Stopping..." :
+                    action === "start" ? "Starting..." : "Restarting...";
+                result.textContent = "Executing " + action + " through the DeployX Worker API...";
+
+                try {
+                    const data = await navRequest(
+                        "/api/deployments/" +
+                        encodeURIComponent(deployment.repository) + "/action",
+                        {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ action })
+                        }
+                    );
+                    await navRenderContainers();
+                    const notice = navElement(
+                        "p",
+                        deployment.repository + " " + action +
+                        " successful · state: " + data.deployment.state +
+                        " · health: " + data.deployment.health
+                    );
+                    notice.style.cssText = "color:#4ade80;font-size:13px;margin-bottom:10px;";
+                    navPanel.insertBefore(notice, navPanel.children[2] || null);
+                } catch (error) {
+                    result.textContent = error.message;
+                    result.style.color = "#fb7185";
+                    Array.from(actions.querySelectorAll("button")).forEach(item => {
+                        item.disabled = false;
+                    });
+                    button.textContent = action[0].toUpperCase() + action.slice(1);
+                }
+            };
+
+            if (isRunning) {
+                const restartButton = navButton("Restart", event =>
+                    runAction("restart", event.currentTarget), true);
+                const stopButton = navButton("Stop", event =>
+                    runAction("stop", event.currentTarget), true);
+                actions.append(restartButton, stopButton);
+            } else {
+                const startButton = navButton("Start", event =>
+                    runAction("start", event.currentTarget));
+                actions.appendChild(startButton);
+            }
+
+            const logsButton = navButton("View Logs", () => {
+                logsDetails.open = !logsDetails.open;
+            }, true);
+            actions.appendChild(logsButton);
+
+            card.append(actions, result, logsDetails);
+            deploymentSection.appendChild(card);
+        });
+
+    } catch (error) {
+        navShowMessage(
+            deploymentSection,
+            "Could not load managed deployments: " + error.message,
+            false
+        );
+    }
+
+    const infrastructureSection = navElement("section", "");
+    infrastructureSection.style.marginTop = "28px";
+    infrastructureSection.appendChild(
+        navElement("h2", "DeployX Infrastructure Containers", "section-title")
+    );
+    const infrastructureNote = navElement(
+        "p",
+        "These are the platform's own Docker services, separate from application deployments."
+    );
+    infrastructureNote.style.cssText =
+        "color:#91a0b7;font-size:13px;line-height:1.6;margin-top:6px;";
+    infrastructureSection.appendChild(infrastructureNote);
+    navPanel.appendChild(infrastructureSection);
+
+    try {
+        const [healthResponse, statusResponse, dockerResponse] = await Promise.all([
+            navRequest("/health"),
+            navRequest("/api/status"),
+            navRequest("/api/containers")
+        ]);
+
+        infrastructureSection.appendChild(navCard(
             "DeployX Web API",
-            `Status: ${healthResponse.status}`
+            "Status: " + healthResponse.status
         ));
-
-        navPanel.appendChild(navCard(
+        infrastructureSection.appendChild(navCard(
             "Repository Database",
-            `API status: ${statusResponse.status} · ` +
-            `Registered repositories: ${statusResponse.repositories}`
+            "API status: " + statusResponse.status +
+            " · Registered repositories: " + statusResponse.repositories
         ));
 
         const containers = dockerResponse.containers || [];
-
         const runningCount = containers.filter(
             container => container.state === "running"
         ).length;
-
-        const stoppedCount = containers.length - runningCount;
-
-        navPanel.appendChild(navCard(
-            "Docker Engine Overview",
-            `Total: ${containers.length} · ` +
-            `Running: ${runningCount} · ` +
-            `Stopped: ${stoppedCount}`
+        infrastructureSection.appendChild(navCard(
+            "Docker Host Overview",
+            "Total: " + containers.length +
+            " · Running: " + runningCount +
+            " · Stopped: " + (containers.length - runningCount)
         ));
 
-        navPanel.appendChild(
-            navElement("h2", "Container Details", "section-title")
-        );
-
-        if (containers.length === 0) {
-            navPanel.appendChild(
-                navElement("p", "No Docker containers found.")
-            );
-        }
-
         containers.forEach(container => {
-            const isRunning = container.state === "running";
-
             const ports = [
                 ...new Set(
                     (container.ports || []).map(port =>
                         port.public
-                            ? `${port.public} → ${port.private}/${port.type}`
-                            : `${port.private}/${port.type} (internal)`
+                            ? port.public + " → " + port.private + "/" + port.type
+                            : port.private + "/" + port.type + " (internal)"
                     )
                 )
             ];
-
-            const details = [
-                `Image: ${container.image}`,
-                `ID: ${container.id}`,
-                `State: ${container.state}`,
-                `Status: ${container.status}`,
-                `Ports: ${ports.join(", ") || "None"}`
-            ].join(" · ");
-
-            navPanel.appendChild(
-                navCard(
-                    `${isRunning ? "🟢" : "⚪"} ${container.name}`,
-                    details
-                )
-            );
+            infrastructureSection.appendChild(navCard(
+                container.name,
+                "Image: " + container.image +
+                " · ID: " + container.id +
+                " · State: " + container.state +
+                " · Status: " + container.status +
+                " · Ports: " + (ports.join(", ") || "None")
+            ));
         });
 
         const guiCard = navCard(
             "Smart Route Analyzer GUI",
             "Browser-accessible GUI service."
         );
-
         const guiLink = navElement("a", "Open GUI Console");
         guiLink.href = "http://localhost:6081/vnc.html";
         guiLink.target = "_blank";
         guiLink.rel = "noopener noreferrer";
         guiLink.style.cssText =
             "display:inline-block;margin-top:10px;color:#60a5fa;";
-
         guiCard.appendChild(guiLink);
-        navPanel.appendChild(guiCard);
+        infrastructureSection.appendChild(guiCard);
 
     } catch (error) {
-        navShowMessage(navPanel, error.message, false);
+        navShowMessage(
+            infrastructureSection,
+            "Could not load infrastructure containers: " + error.message,
+            false
+        );
     }
 }
+
+
 
 async function navRenderSecurity() {
     navPanel.replaceChildren();
