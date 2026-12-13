@@ -1,7 +1,11 @@
 FROM python:3.12-slim
 
+# The worker talks to the separate Docker-in-Docker builder, so it needs
+# the Docker client only (not a second daemon inside this container).
+# Debian splits the client into docker-cli; docker.io is the daemon package.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git ca-certificates docker.io \
+    && apt-get install -y --no-install-recommends git ca-certificates docker-cli \
+    && docker --version \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace
