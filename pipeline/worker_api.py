@@ -706,57 +706,46 @@ class WorkerHandler(BaseHTTPRequestHandler):
 
                     docker_run_command = "docker exec deployx-worker-api " + " ".join(command)
                     deployment_commands = [
-                        "status": "success",
-                        "container": container_name,
-                        "image": image_tag,
-                        "image_id": image_id,
-                        "container_port": container_port,
-                        "host_port": host_port,
-                        "deployment_url": f"http://localhost:{host_port}",
-                        "state": last_state,
-                        "health": last_health,
-                        "message": "Application container deployed and healthy.",
-                        "commands": [
-                            {
-                                "label": "Start application container",
-                                "command": docker_run_command,
-                                "status": "success",
-                                "executed": True,
-                                "result": "Docker created the container and it passed its health check.",
-                            },
-                            {
-                                "label": "Check container health",
-                                "command": (
-                                    "docker exec deployx-worker-api docker inspect --format "
-                                    + '"Status: {{.State.Status}} | Health: {{if .State.Health}}{{.State.Health.Status}}{{else}}No healthcheck{{end}}" '
-                                    + container_name
-                                ),
-                                "status": "success",
-                                "executed": True,
-                                "result": f"Status: {last_state}; health: {last_health}.",
-                            },
-                            {
-                                "label": "View application logs",
-                                "command": f"docker exec deployx-worker-api docker logs --tail 100 {container_name}",
-                                "status": "ready",
-                                "executed": False,
-                                "result": "Run this command whenever you need the latest container logs.",
-                            },
-                            {
-                                "label": "Stop application",
-                                "command": f"docker exec deployx-worker-api docker stop {container_name}",
-                                "status": "ready",
-                                "executed": False,
-                                "result": "Stops the deployed application container.",
-                            },
-                            {
-                                "label": "Restart application",
-                                "command": f"docker exec deployx-worker-api docker restart {container_name}",
-                                "status": "ready",
-                                "executed": False,
-                                "result": "Restarts the deployed application container.",
-                            },
-                        ]
+                        {
+                            "label": "Start application container",
+                            "command": docker_run_command,
+                            "status": "success",
+                            "executed": True,
+                            "result": "Docker created the container and it passed its health check.",
+                        },
+                        {
+                            "label": "Check container health",
+                            "command": (
+                                "docker exec deployx-worker-api docker inspect --format "
+                                + '"Status: {{.State.Status}} | Health: {{if .State.Health}}{{.State.Health.Status}}{{else}}No healthcheck{{end}}" '
+                                + container_name
+                            ),
+                            "status": "success",
+                            "executed": True,
+                            "result": f"Status: {last_state}; health: {last_health}.",
+                        },
+                        {
+                            "label": "View application logs",
+                            "command": f"docker exec deployx-worker-api docker logs --tail 100 {container_name}",
+                            "status": "ready",
+                            "executed": False,
+                            "result": "Run this command whenever you need the latest container logs.",
+                        },
+                        {
+                            "label": "Stop application",
+                            "command": f"docker exec deployx-worker-api docker stop {container_name}",
+                            "status": "ready",
+                            "executed": False,
+                            "result": "Stops the deployed application container without deleting it.",
+                        },
+                        {
+                            "label": "Restart application",
+                            "command": f"docker exec deployx-worker-api docker restart {container_name}",
+                            "status": "ready",
+                            "executed": False,
+                            "result": "Restarts the deployed application container.",
+                        },
+                    ]
                     deployment_commands.extend(promotion_commands)
                     send_json(self, 200, {
                         "status": "success",
