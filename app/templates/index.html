@@ -843,7 +843,8 @@ runPipelineButton.addEventListener("click", async () => {
         details.style.cssText =
             "margin-top:8px;color:#91a0b7;font-size:13px;line-height:1.7;";
         details.textContent =
-            "Checkout: " + (checkoutData.status || "ready") +
+            (deployData.replaced_existing ? "Updated deployment" : "New deployment") +
+            " · Checkout: " + (checkoutData.status || "ready") +
             " · Validation: " + testData.checked_count + " files" +
             " · Configs: " + (configData.generated_files || []).length +
             " files · Image: " + imageData.image +
