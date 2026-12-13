@@ -6,6 +6,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
 import sqlite3
+import shutil
 import os
 import re
 import json
@@ -452,6 +453,79 @@ def list_repositories():
         ).fetchall()
 
     return jsonify([dict(row) for row in rows])
+
+
+@app.delete("/api/repositories/<int:repository_id>")
+def remove_repository(repository_id):
+    repo = get_repository(repository_id)
+
+    if repo is None:
+        return jsonify({"error": "Repository not found."}), 404
+
+    repo_name = get_repository_folder(repo["url"])
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", repo_name):
+        return jsonify({"error": "Repository checkout path is invalid."}), 400
+
+    repositories_root = os.path.realpath(REPOSITORIES_PATH)
+    candidate = os.path.join(repositories_root, repo_name)
+
+    if os.path.islink(candidate):
+        return jsonify({
+            "error": "Repository checkout is a symbolic link. Refusing to remove it."
+        }), 409
+
+    repository_path = os.path.realpath(candidate)
+
+    try:
+        inside_repository_root = (
+            os.path.commonpath([repositories_root, repository_path])
+            == repositories_root
+        )
+    except ValueError:
+        inside_repository_root = False
+
+    if not inside_repository_root:
+        return jsonify({
+            "error": "Repository checkout path is outside DeployX storage."
+        }), 409
+
+    checkout_removed = False
+    if os.path.exists(repository_path):
+        if not os.path.isdir(repository_path) or not os.path.isdir(
+            os.path.join(repository_path, ".git")
+        ):
+            return jsonify({
+                "error": (
+                    "The local path exists but is not a verified Git checkout. "
+                    "No files were removed."
+                )
+            }), 409
+
+        try:
+            shutil.rmtree(repository_path)
+            checkout_removed = True
+        except OSError:
+            return jsonify({
+                "error": "Could not safely remove the local repository checkout."
+            }), 500
+
+    with get_db() as db:
+        db.execute(
+            "DELETE FROM repositories WHERE id = ?",
+            (repository_id,)
+        )
+
+    return jsonify({
+        "status": "success",
+        "message": f"{repo['name']} was removed from DeployX.",
+        "repository_id": repository_id,
+        "checkout_removed": checkout_removed,
+        "github_repository_deleted": False,
+        "docker_images_preserved": True,
+        "deployment_containers_preserved": True,
+        "generated_artifacts_preserved": True,
+        "pipeline_history_preserved": True,
+    }), 200
 
 
 @app.get("/api/repositories/<int:repository_id>/detect")
