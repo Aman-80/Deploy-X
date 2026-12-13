@@ -1198,8 +1198,8 @@ async function navRenderRepositories() {
                         "/api/repositories/" + repo.id + "/build-image",
                         { method: "POST" }
                     )
-                }
-,                {
+                },
+                {
                     label: "Deploy Image",
                     confirm: "This starts a container from the latest successful image and publishes it on localhost. Continue?",
                     run: () => navRequest(
