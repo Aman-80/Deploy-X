@@ -475,6 +475,59 @@ checkoutButton.addEventListener("click", async () => {
 });
 
 
+const configButton = document.createElement("button");
+configButton.type = "button";
+configButton.textContent = "Generate Deployment Configs";
+configButton.style.cssText =
+    "margin:12px 8px 0 0;padding:8px 14px;background:#1d4ed8;color:white;border:0;border-radius:6px;cursor:pointer;";
+
+const configResult = document.createElement("div");
+configResult.style.cssText =
+    "margin-top:10px;color:#91a0b7;font-size:13px;overflow-wrap:anywhere;";
+
+configButton.addEventListener("click", async () => {
+    configButton.disabled = true;
+    configButton.textContent = "Generating...";
+    configResult.textContent =
+        "Inspecting the project and creating a separate deployment bundle...";
+
+    try {
+        const response = await fetch(
+            "/api/repositories/" + repo.id + "/generate-configs",
+            { method: "POST" }
+        );
+        const data = await response.json();
+
+        if (!response.ok || data.status !== "success") {
+            throw new Error(
+                data.error || data.message ||
+                "Deployment configuration generation failed."
+            );
+        }
+
+        const warningText = Array.isArray(data.warnings) && data.warnings.length
+            ? " Review: " + data.warnings.join(" ")
+            : "";
+        configResult.textContent =
+            "Generated " + (data.generated_files || []).length +
+            " files. Bundle: " + data.output_directory + warningText;
+
+        if (typeof loadPipelineStats === "function") {
+            loadPipelineStats();
+        }
+        if (typeof loadPipelineHistory === "function") {
+            loadPipelineHistory();
+        }
+    } catch (error) {
+        configResult.textContent =
+            error.message || "Configuration generation failed.";
+    } finally {
+        configButton.disabled = false;
+        configButton.textContent = "Generate Deployment Configs";
+    }
+});
+
+
 const testButton = document.createElement("button");
 testButton.type = "button";
 testButton.textContent = "Test Project";
@@ -763,6 +816,8 @@ details.append(
     detectionResult,
     checkoutButton,
     checkoutResult,
+    configButton,
+    configResult,
     testButton,
     testResult,
     buildButton,
@@ -1133,6 +1188,13 @@ async function navRenderRepositories() {
                     )
                 },
                 {
+                    label: "Generate Configs",
+                    run: () => navRequest(
+                        "/api/repositories/" + repo.id + "/generate-configs",
+                        { method: "POST" }
+                    )
+                },
+                {
                     label: "Build Image",
                     confirm: "Docker image builds execute the repository Dockerfile and may download dependencies. Continue?",
                     run: () => navRequest(
@@ -1158,7 +1220,10 @@ async function navRenderRepositories() {
                         const summary = data.image
                             ? "Docker image: " + data.image + " · Image ID: " +
                               data.image_id + " · Run #" + data.run_id
-                            : data.project_type
+                            : Array.isArray(data.generated_files)
+                                ? "Generated " + data.generated_files.length +
+                                  " deployment files in " + data.output_directory
+                                : data.project_type
                                 ? `Project: ${data.project_type}; Language: ${data.language}`
                                 : data.message ||
                                   `Status: ${data.pipeline_status || data.status || "completed"}`;
