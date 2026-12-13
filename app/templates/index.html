@@ -2020,6 +2020,27 @@ async function navRenderContainers() {
         });
         deploymentSection.appendChild(totals);
 
+        if (Array.isArray(response.commands) && response.commands.length) {
+            const commandDetails = document.createElement("details");
+            commandDetails.style.marginTop = "12px";
+            const commandSummary = navElement("summary", "Deployment manager commands");
+            commandSummary.style.cssText = "cursor:pointer;color:#93c5fd;font-size:13px;";
+            commandDetails.appendChild(commandSummary);
+
+            response.commands.forEach(command => {
+                const commandCard = navBuildCommandCard(
+                    (command.label || "Deployment command") +
+                        " · " + (command.status || "info").toUpperCase(),
+                    command.command || "",
+                    command.result || "",
+                    { status: command.status }
+                );
+                commandCard.style.marginTop = "10px";
+                commandDetails.appendChild(commandCard);
+            });
+            deploymentSection.appendChild(commandDetails);
+        }
+
         if (!deployments.length) {
             const empty = navCard(
                 "No managed deployments yet",
@@ -2063,6 +2084,15 @@ async function navRenderContainers() {
             image.style.cssText =
                 "margin-top:8px;color:#91a0b7;font-size:12px;overflow-wrap:anywhere;";
             card.appendChild(image);
+
+            const startedAt = deployment.started_at &&
+                deployment.started_at !== "0001-01-01T00:00:00Z"
+                ? new Date(deployment.started_at).toLocaleString()
+                : "Not currently running";
+            const started = navElement("p", "Started: " + startedAt);
+            started.style.cssText =
+                "margin-top:6px;color:#91a0b7;font-size:12px;";
+            card.appendChild(started);
 
             const ports = deployment.ports || [];
             if (ports.length) {
