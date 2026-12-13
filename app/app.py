@@ -661,11 +661,10 @@ def deploy_repository_image(repository_id):
     with get_db() as db:
         image_run = db.execute(
             """
-            SELECT id, logs
+            SELECT id, status, logs
             FROM pipeline_runs
             WHERE repository_id = ?
               AND stage = 'image_build'
-              AND status = 'success'
             ORDER BY id DESC
             LIMIT 1
             """,
@@ -674,11 +673,10 @@ def deploy_repository_image(repository_id):
 
         config_run = db.execute(
             """
-            SELECT id, logs
+            SELECT id, status, logs
             FROM pipeline_runs
             WHERE repository_id = ?
               AND stage = 'config_generation'
-              AND status = 'success'
             ORDER BY id DESC
             LIMIT 1
             """,
@@ -692,7 +690,22 @@ def deploy_repository_image(repository_id):
 
     if config_run is None:
         return jsonify({
-            "error": "No successful deployment configuration found. Generate configs first."
+            "error": "No deployment configuration run found. Generate configs first."
+        }), 409
+
+    if config_run["status"] != "success":
+        return jsonify({
+            "error": "The latest configuration generation failed. Generate configs successfully before deploying."
+        }), 409
+
+    if image_run["status"] != "success":
+        return jsonify({
+            "error": "The latest Docker image build failed. Build the image successfully before deploying."
+        }), 409
+
+    if image_run["id"] <= config_run["id"]:
+        return jsonify({
+            "error": "Deployment configuration is newer than the Docker image. Build a fresh image before deploying."
         }), 409
 
     try:
@@ -742,7 +755,7 @@ def deploy_repository_image(repository_id):
             "repository": repo_name,
             "container_port": container_port,
         },
-        timeout=100
+        timeout=180
     )
     result = response.get_json(silent=True) or {
         "error": "No valid response from deployment worker."
