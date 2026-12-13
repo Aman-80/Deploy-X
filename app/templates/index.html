@@ -1768,6 +1768,26 @@ async function navRenderCommands() {
                 result: "Checks out the selected GitHub branch into DeployX persistent repository storage. Run only when the repository is not already checked out."
             },
             {
+                title: "Run Full Docker Pipeline",
+                command: [
+                    '$repoId = ' + selected.id,
+                    '$base = "http://localhost:5001/api/repositories/$repoId"',
+                    '$checkout = Invoke-RestMethod -Method Post -Uri "$base/checkout"',
+                    '$detect = Invoke-RestMethod -Method Get -Uri "$base/detect"',
+                    '$test = Invoke-RestMethod -Method Post -Uri "$base/test"',
+                    'if ($test.status -ne "passed") { throw "Project validation failed." }',
+                    '$config = Invoke-RestMethod -Method Post -Uri "$base/generate-configs"',
+                    'if ($config.status -ne "success") { throw "Config generation failed." }',
+                    '$image = Invoke-RestMethod -Method Post -Uri "$base/build-image"',
+                    'if ($image.status -ne "success") { throw "Docker image build failed." }',
+                    '$deploy = Invoke-RestMethod -Method Post -Uri "$base/deploy-image"',
+                    'if ($deploy.status -ne "success" -or $deploy.health -ne "healthy") { throw "Deployment health check failed." }',
+                    '$deploy | Format-List',
+                    'Start-Process $deploy.deployment_url'
+                ].join("\n"),
+                result: "Runs checkout, detection, validation, config generation, Docker image build and healthy container deployment in sequence. Stops immediately if any stage fails."
+            },
+            {
                 title: "Validate project",
                 command: api("test"),
                 result: "Runs the DeployX static project validator and records the result."
