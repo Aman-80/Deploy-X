@@ -65,7 +65,7 @@ services:
     # Publish only the sample app port to the local Windows host.
     # Keep the unauthenticated Docker API (2375) internal to build-engine.
     ports:
-      - "127.0.0.1:5002:5002"
+      - "127.0.0.1:5002-5010:5002-5010"
     expose:
       - "2375"
     networks:
