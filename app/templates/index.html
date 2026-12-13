@@ -1176,8 +1176,8 @@ const navViews = {
         subtitle: "Copy the commands used to validate, build, deploy and operate DeployX."
     },
     containers: {
-        title: "Containers",
-        subtitle: "Check DeployX service health and GUI access."
+        title: "Deployment Manager",
+        subtitle: "Manage application containers, health, resource usage and logs."
     },
     security: {
         title: "Security",
@@ -2122,8 +2122,7 @@ async function navRenderContainers() {
                 "border:1px solid #263650;border-radius:8px;color:#cbd5e1;" +
                 "font-size:11px;line-height:1.5;";
             logsDetails.append(logsSummary, logsOutput);
-            logsDetails.addEventListener("toggle", async () => {
-                if (!logsDetails.open || logsDetails.dataset.loaded === "true") return;
+            const loadDeploymentLogs = async () => {
                 logsSummary.textContent = "Loading logs...";
                 try {
                     const logs = await navRequest(
@@ -2132,6 +2131,9 @@ async function navRenderContainers() {
                         "/logs?tail=100"
                     );
                     logsOutput.textContent = logs.logs || "No application logs were returned.";
+                    logsDetails.querySelectorAll(".deployment-log-command").forEach(
+                        element => element.remove()
+                    );
                     (logs.commands || []).forEach(command => {
                         const commandCard = navBuildCommandCard(
                             command.label || "Log command",
@@ -2139,6 +2141,7 @@ async function navRenderContainers() {
                             command.result || "",
                             { status: command.status }
                         );
+                        commandCard.classList.add("deployment-log-command");
                         commandCard.style.marginTop = "10px";
                         logsDetails.appendChild(commandCard);
                     });
@@ -2146,9 +2149,26 @@ async function navRenderContainers() {
                     logsSummary.textContent = "Application logs · " + logs.tail + " lines";
                 } catch (error) {
                     logsOutput.textContent = error.message;
-                    logsSummary.textContent = "Application logs · retry by closing and reopening";
+                    logsSummary.textContent = "Application logs · refresh to retry";
+                }
+            };
+
+            logsDetails.addEventListener("toggle", async () => {
+                if (logsDetails.open && logsDetails.dataset.loaded !== "true") {
+                    await loadDeploymentLogs();
                 }
             });
+
+            const refreshLogsButton = navButton(
+                "Refresh Logs",
+                async event => {
+                    event.currentTarget.disabled = true;
+                    if (!logsDetails.open) logsDetails.open = true;
+                    await loadDeploymentLogs();
+                    event.currentTarget.disabled = false;
+                },
+                true
+            );
 
             const runAction = async (action, button) => {
                 if (
@@ -2229,7 +2249,7 @@ async function navRenderContainers() {
             const logsButton = navButton("View Logs", () => {
                 logsDetails.open = !logsDetails.open;
             }, true);
-            actions.appendChild(logsButton);
+            actions.append(logsButton, refreshLogsButton);
 
             card.append(actions, result, logsDetails);
             deploymentSection.appendChild(card);
