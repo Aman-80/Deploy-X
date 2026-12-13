@@ -849,7 +849,7 @@ def deploy_repository_image(repository_id):
             SELECT id, status, logs
             FROM pipeline_runs
             WHERE repository_id = ?
-              AND stage = 'image_build'
+              AND stage IN ('image_build', 'image_build_failed')
             ORDER BY id DESC
             LIMIT 1
             """,
@@ -861,7 +861,7 @@ def deploy_repository_image(repository_id):
             SELECT id, status, logs
             FROM pipeline_runs
             WHERE repository_id = ?
-              AND stage = 'config_generation'
+              AND stage IN ('config_generation', 'config_generation_failed')
             ORDER BY id DESC
             LIMIT 1
             """,
