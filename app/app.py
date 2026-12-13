@@ -820,7 +820,7 @@ def generate_repository_configs(repository_id):
             """,
             (
                 "success" if successful else "failed",
-                "completed" if successful else "config_generation_failed",
+                "config_generation" if successful else "config_generation_failed",
                 finished.isoformat(), duration,
                 json.dumps(result)[:10000], run_id
             )
@@ -1024,7 +1024,7 @@ def build_repository_image(repository_id):
             """,
             (
                 "success" if successful else "failed",
-                "completed" if successful else "image_build_failed",
+                "image_build" if successful else "image_build_failed",
                 finished.isoformat(), duration,
                 json.dumps(result)[:10000], run_id
             )
