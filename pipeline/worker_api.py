@@ -693,16 +693,28 @@ class WorkerHandler(BaseHTTPRequestHandler):
                             })
                             return
 
-                        promotion_commands.append({
-                            "label": "Promote healthy replacement container",
-                            "command": (
-                                "docker exec deployx-worker-api docker rename "
-                                + candidate_name + " " + container_name
-                            ),
-                            "status": "success",
-                            "executed": True,
-                            "result": "The new container passed its health check before the previous managed container was replaced.",
-                        })
+                        promotion_commands.extend([
+                            {
+                                "label": "Remove previous managed container after replacement passed health",
+                                "command": (
+                                    "docker exec deployx-worker-api docker rm --force "
+                                    + container_name
+                                ),
+                                "status": "success",
+                                "executed": True,
+                                "result": "The old DeployX-managed container was removed only after the candidate container became healthy.",
+                            },
+                            {
+                                "label": "Promote healthy replacement container",
+                                "command": (
+                                    "docker exec deployx-worker-api docker rename "
+                                    + candidate_name + " " + container_name
+                                ),
+                                "status": "success",
+                                "executed": True,
+                                "result": "The healthy candidate received the stable DeployX container name.",
+                            },
+                        ])
 
                     docker_run_command = "docker exec deployx-worker-api " + " ".join(command)
                     deployment_commands = [
