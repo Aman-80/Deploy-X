@@ -2163,6 +2163,7 @@ async function navRenderContainers() {
                 "Refresh Logs",
                 async event => {
                     event.currentTarget.disabled = true;
+                    logsDetails.dataset.loaded = "true";
                     if (!logsDetails.open) logsDetails.open = true;
                     await loadDeploymentLogs();
                     event.currentTarget.disabled = false;
