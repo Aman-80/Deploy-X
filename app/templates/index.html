@@ -1555,7 +1555,7 @@ async function navRenderCommands() {
         },
         {
             title: "Verify Docker Builder API",
-            command: "docker exec deployx-worker-api docker info --format 'Builder: {{.ServerVersion}}'",
+            command: "docker exec deployx-worker-api docker info --format 'Builder: {" + "{.ServerVersion}" + "}'",
             result: "Prints the Docker Engine version reached by the worker."
         },
         {
@@ -1655,7 +1655,7 @@ async function navRenderCommands() {
             },
             {
                 title: "Inspect built Docker image",
-                command: 'docker exec deployx-worker-api docker image inspect ' + image + ' --format "Image: {{.RepoTags}} | ID: {{.Id}} | Size: {{.Size}} bytes"',
+                command: 'docker exec deployx-worker-api docker image inspect ' + image + ' --format "Image: {' + '{.RepoTags}' + '} | ID: {' + '{.Id}' + '} | Size: {' + '{.Size}' + '} bytes"',
                 result: "Shows the local builder image tag, ID and size."
             },
             {
