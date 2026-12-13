@@ -7,7 +7,7 @@ import shutil
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 
 WORKSPACE = "/workspace"
@@ -67,7 +67,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
         return project_path
 
     def do_GET(self):
-        route = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        route = parsed.path
 
         if route == "/health":
             send_json(
@@ -75,11 +76,34 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 200,
                 {"status": "healthy", "worker": "DeployX"}
             )
-        else:
-            send_json(self, 404, {"error": "Endpoint not found."})
+            return
+
+        if route == "/deployments":
+            self.handle_list_deployments()
+            return
+
+        parts = route.strip("/").split("/")
+        if (
+            len(parts) == 3
+            and parts[0] == "deployments"
+            and parts[2] == "logs"
+        ):
+            self.handle_deployment_logs(parts[1], parse_qs(parsed.query))
+            return
+
+        send_json(self, 404, {"error": "Endpoint not found."})
 
     def do_POST(self):
         route = urlparse(self.path).path
+        parts = route.strip("/").split("/")
+
+        if (
+            len(parts) == 3
+            and parts[0] == "deployments"
+            and parts[2] == "action"
+        ):
+            self.handle_deployment_action(parts[1])
+            return
 
         if route == "/test":
             self.handle_project_test()
@@ -110,6 +134,356 @@ class WorkerHandler(BaseHTTPRequestHandler):
             return
 
         send_json(self, 404, {"error": "Endpoint not found."})
+
+    @staticmethod
+    def deployment_container_name(repo_name):
+        if (
+            not isinstance(repo_name, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", repo_name)
+        ):
+            return None
+        return f"deployx-app-{repo_name.lower()}"
+
+    def inspect_managed_deployment(self, repo_name):
+        container_name = self.deployment_container_name(repo_name)
+        if not container_name:
+            return None, {"error": "Invalid repository name."}, 400
+
+        result = subprocess.run(
+            [
+                "docker", "inspect", "--format",
+                "{{json .}}",
+                container_name,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        if result.returncode != 0:
+            return None, {"error": "Managed deployment container not found."}, 404
+
+        try:
+            inspected = json.loads(result.stdout)[0]
+        except (ValueError, TypeError, IndexError):
+            return None, {"error": "Docker returned invalid container inspection data."}, 502
+
+        labels = inspected.get("Config", {}).get("Labels") or {}
+        owner = labels.get("com.deployx.repository", "")
+        if (
+            labels.get("com.deployx.managed") != "true"
+            or owner.lower() != repo_name.lower()
+        ):
+            return None, {
+                "error": "Container is not a DeployX-managed deployment for this repository."
+            }, 403
+
+        return inspected, None, 200
+
+    def deployment_summary(self, inspected, include_stats=True):
+        config = inspected.get("Config") or {}
+        state = inspected.get("State") or {}
+        network = inspected.get("NetworkSettings") or {}
+        labels = config.get("Labels") or {}
+        repo_name = labels.get("com.deployx.repository", "")
+        container_name = inspected.get("Name", "").lstrip("/")
+        health_data = state.get("Health") or {}
+        health = health_data.get("Status", "not_configured")
+        published_ports = []
+
+        for container_port, bindings in (network.get("Ports") or {}).items():
+            for binding in bindings or []:
+                host_port = binding.get("HostPort")
+                host_ip = binding.get("HostIp", "127.0.0.1")
+                if host_port:
+                    published_ports.append({
+                        "container_port": container_port,
+                        "host_port": int(host_port),
+                        "host_ip": host_ip,
+                        "url": f"http://localhost:{host_port}",
+                    })
+
+        stats = {
+            "cpu_percent": "N/A",
+            "memory_usage": "N/A",
+            "memory_percent": "N/A",
+        }
+        if include_stats and state.get("Running"):
+            stats_result = subprocess.run(
+                [
+                    "docker", "stats", "--no-stream", "--format",
+                    "{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}",
+                    container_name,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            if stats_result.returncode == 0:
+                values = stats_result.stdout.strip().split("|")
+                if len(values) == 3:
+                    stats = {
+                        "cpu_percent": values[0],
+                        "memory_usage": values[1],
+                        "memory_percent": values[2],
+                    }
+
+        return {
+            "name": container_name,
+            "repository": repo_name,
+            "image": config.get("Image", "unknown"),
+            "image_id": inspected.get("Image", ""),
+            "container_id": inspected.get("Id", "")[:12],
+            "state": state.get("Status", "unknown"),
+            "running": bool(state.get("Running")),
+            "health": health,
+            "started_at": state.get("StartedAt"),
+            "created_at": inspected.get("Created"),
+            "ports": published_ports,
+            "stats": stats,
+        }
+
+    def handle_list_deployments(self):
+        try:
+            listing = subprocess.run(
+                [
+                    "docker", "ps", "--all", "--quiet",
+                    "--filter", "label=com.deployx.managed=true",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            if listing.returncode != 0:
+                send_json(self, 502, {
+                    "error": "Could not list Docker-managed deployments.",
+                    "details": (listing.stderr or "")[-2000:],
+                })
+                return
+
+            identifiers = [
+                value.strip()
+                for value in listing.stdout.splitlines()
+                if re.fullmatch(r"[a-fA-F0-9]{12,64}", value.strip())
+            ]
+            deployments = []
+
+            for identifier in identifiers:
+                inspected_result = subprocess.run(
+                    ["docker", "inspect", identifier],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=False,
+                )
+                if inspected_result.returncode != 0:
+                    continue
+
+                try:
+                    inspected = json.loads(inspected_result.stdout)[0]
+                except (ValueError, TypeError, IndexError):
+                    continue
+
+                labels = inspected.get("Config", {}).get("Labels") or {}
+                if labels.get("com.deployx.managed") != "true":
+                    continue
+
+                deployments.append(self.deployment_summary(inspected))
+
+            send_json(self, 200, {
+                "status": "success",
+                "count": len(deployments),
+                "deployments": deployments,
+                "commands": [
+                    {
+                        "label": "List DeployX-managed containers",
+                        "command": (
+                            "docker exec deployx-worker-api docker ps --all "
+                            "--filter label=com.deployx.managed=true"
+                        ),
+                        "status": "success",
+                        "executed": True,
+                        "result": f"Found {len(deployments)} DeployX-managed deployment container(s).",
+                    },
+                    {
+                        "label": "Sample container resource usage",
+                        "command": (
+                            "docker exec deployx-worker-api docker stats --no-stream "
+                            "--filter label=com.deployx.managed=true"
+                        ),
+                        "status": "ready",
+                        "executed": False,
+                        "result": "Shows a live sample of CPU and memory usage for running managed containers.",
+                    },
+                ],
+            })
+
+        except subprocess.TimeoutExpired:
+            send_json(self, 504, {"error": "Listing deployments timed out."})
+        except Exception:
+            send_json(self, 500, {"error": "Could not list DeployX deployments."})
+
+    def handle_deployment_logs(self, repo_name, query):
+        try:
+            tail_values = query.get("tail", ["100"])
+            tail_text = tail_values[0] if tail_values else "100"
+            if not re.fullmatch(r"\d{1,3}", tail_text):
+                send_json(self, 400, {"error": "Log tail must be a number from 20 to 500."})
+                return
+
+            tail = int(tail_text)
+            if not 20 <= tail <= 500:
+                send_json(self, 400, {"error": "Log tail must be a number from 20 to 500."})
+                return
+
+            inspected, error, status = self.inspect_managed_deployment(repo_name)
+            if error:
+                send_json(self, status, error)
+                return
+
+            container_name = inspected.get("Name", "").lstrip("/")
+            result = subprocess.run(
+                [
+                    "docker", "logs", "--timestamps",
+                    "--tail", str(tail), container_name,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            if result.returncode != 0:
+                send_json(self, 502, {
+                    "error": "Could not read container logs.",
+                    "details": (result.stderr or "")[-2000:],
+                })
+                return
+
+            output = (result.stdout or "") + (result.stderr or "")
+            send_json(self, 200, {
+                "status": "success",
+                "container": container_name,
+                "tail": tail,
+                "logs": output[-16000:],
+                "commands": [{
+                    "label": "Read application logs",
+                    "command": (
+                        "docker exec deployx-worker-api docker logs --timestamps "
+                        f"--tail {tail} {container_name}"
+                    ),
+                    "status": "success",
+                    "executed": True,
+                    "result": f"Retrieved up to {tail} recent log lines.",
+                }],
+            })
+
+        except subprocess.TimeoutExpired:
+            send_json(self, 504, {"error": "Reading deployment logs timed out."})
+        except Exception:
+            send_json(self, 500, {"error": "Could not read deployment logs."})
+
+    def handle_deployment_action(self, repo_name):
+        try:
+            data = self.read_json_body()
+            action = data.get("action")
+            if action not in {"start", "stop", "restart"}:
+                send_json(self, 400, {
+                    "error": "Action must be start, stop, or restart."
+                })
+                return
+
+            inspected, error, status = self.inspect_managed_deployment(repo_name)
+            if error:
+                send_json(self, status, error)
+                return
+
+            container_name = inspected.get("Name", "").lstrip("/")
+            docker_action = subprocess.run(
+                ["docker", action, "--time", "10", container_name]
+                if action == "stop"
+                else ["docker", action, container_name],
+                capture_output=True,
+                text=True,
+                timeout=45,
+                check=False,
+            )
+            if docker_action.returncode != 0:
+                send_json(self, 422, {
+                    "error": f"Could not {action} the deployment container.",
+                    "details": (docker_action.stderr or docker_action.stdout)[-3000:],
+                })
+                return
+
+            if action in {"start", "restart"}:
+                deadline = time.monotonic() + 45
+                while time.monotonic() < deadline:
+                    status_result = subprocess.run(
+                        [
+                            "docker", "inspect", "--format",
+                            "{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}not_configured{{end}}",
+                            container_name,
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                        check=False,
+                    )
+                    if status_result.returncode != 0:
+                        break
+
+                    values = status_result.stdout.strip().split("|", 1)
+                    container_state = values[0] if values else "unknown"
+                    container_health = values[1] if len(values) > 1 else "unknown"
+
+                    if (
+                        container_state == "running"
+                        and container_health in {"healthy", "not_configured"}
+                    ):
+                        break
+                    if container_state in {"exited", "dead"} or container_health == "unhealthy":
+                        break
+                    time.sleep(2)
+
+            refreshed, inspect_error, inspect_status = self.inspect_managed_deployment(repo_name)
+            if inspect_error:
+                send_json(self, inspect_status, inspect_error)
+                return
+
+            summary = self.deployment_summary(refreshed)
+            successful = (
+                summary["state"] == "running"
+                if action in {"start", "restart"}
+                else summary["state"] in {"exited", "created"}
+            )
+            if not successful:
+                send_json(self, 422, {
+                    "error": f"Container did not reach the expected state after {action}.",
+                    "deployment": summary,
+                })
+                return
+
+            send_json(self, 200, {
+                "status": "success",
+                "action": action,
+                "deployment": summary,
+                "commands": [{
+                    "label": f"{action.title()} deployment container",
+                    "command": f"docker exec deployx-worker-api docker {action} {container_name}",
+                    "status": "success",
+                    "executed": True,
+                    "result": f"Container state is now {summary['state']}; health: {summary['health']}.",
+                }],
+            })
+
+        except subprocess.TimeoutExpired:
+            send_json(self, 504, {"error": "Container operation timed out."})
+        except (ValueError, UnicodeDecodeError):
+            send_json(self, 400, {"error": "Invalid JSON request."})
+        except Exception:
+            send_json(self, 500, {"error": "Container operation failed."})
+
 
     def handle_remove_repository(self):
         try:
