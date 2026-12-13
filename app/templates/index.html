@@ -232,6 +232,7 @@
         <button type="button" class="nav-item" data-view="repositories">⑂ &nbsp; Repositories</button>
         <button type="button" class="nav-item" data-view="pipelines">⇄ &nbsp; CI/CD Pipelines</button>
         <button type="button" class="nav-item" data-view="deployments">◷ &nbsp; Deployment History</button>
+        <button type="button" class="nav-item" data-view="commands">⌘ &nbsp; Commands &amp; Execution</button>
 
         <div class="nav-label">Management</div>
         <button type="button" class="nav-item" data-view="containers">⬡ &nbsp; Containers</button>
@@ -1006,6 +1007,10 @@ const navViews = {
         title: "Deployment History",
         subtitle: "Review application deployment records and results."
     },
+    commands: {
+        title: "Commands & Execution",
+        subtitle: "Copy the commands used to validate, build, deploy and operate DeployX."
+    },
     containers: {
         title: "Containers",
         subtitle: "Check DeployX service health and GUI access."
@@ -1343,6 +1348,318 @@ async function navRenderRuns(view) {
     }
 }
 
+function navBuildCommandCard(title, command, description, options = {}) {
+    const card = navCard(title, description || "");
+    const pre = navElement("pre", command || "Command unavailable.");
+    pre.style.cssText =
+        "margin-top:10px;padding:12px;border:1px solid #263650;border-radius:8px;" +
+        "background:#080f1d;color:#cbd5e1;white-space:pre-wrap;overflow-wrap:anywhere;" +
+        "font-size:12px;line-height:1.6;";
+    card.appendChild(pre);
+
+    if (options.environment) {
+        const environment = navElement("p", "Environment: " + options.environment);
+        environment.style.cssText =
+            "margin-top:8px;color:#91a0b7;font-size:12px;overflow-wrap:anywhere;";
+        card.appendChild(environment);
+    }
+
+    if (options.executedCommand) {
+        const actual = navElement("p", "Executed internally: " + options.executedCommand);
+        actual.style.cssText =
+            "margin-top:8px;color:#91a0b7;font-size:12px;overflow-wrap:anywhere;";
+        card.appendChild(actual);
+    }
+
+    if (options.result) {
+        const result = navElement("p", "Result: " + options.result);
+        result.style.cssText =
+            "margin-top:8px;color:" +
+            (options.status === "failed" ? "#fb7185" : "#4ade80") +
+            ";font-size:12px;line-height:1.6;overflow-wrap:anywhere;";
+        card.appendChild(result);
+    }
+
+    if (options.copyable !== false && command) {
+        const copyButton = navButton("Copy command", async event => {
+            const button = event.currentTarget;
+            try {
+                await navigator.clipboard.writeText(command);
+                button.textContent = "Copied";
+            } catch (error) {
+                const field = document.createElement("textarea");
+                field.value = command;
+                field.style.position = "fixed";
+                field.style.opacity = "0";
+                document.body.appendChild(field);
+                field.select();
+                const copied = document.execCommand("copy");
+                field.remove();
+                button.textContent = copied ? "Copied" : "Copy unavailable";
+            }
+            window.setTimeout(() => { button.textContent = "Copy command"; }, 1600);
+        }, true);
+        copyButton.style.marginTop = "10px";
+        card.appendChild(copyButton);
+    }
+
+    return card;
+}
+
+
+function navAddCommandSection(container, title, subtitle) {
+    const section = navElement("section", "");
+    section.style.marginTop = "22px";
+    const heading = navElement("h2", title, "section-title");
+    section.appendChild(heading);
+    if (subtitle) {
+        const note = navElement("p", subtitle);
+        note.style.cssText = "color:#91a0b7;font-size:13px;line-height:1.6;margin-bottom:10px;";
+        section.appendChild(note);
+    }
+    container.appendChild(section);
+    return section;
+}
+
+
+async function navRenderCommands() {
+    navPanel.replaceChildren();
+
+    const intro = navElement(
+        "p",
+        "Every command is copyable. Use the dashboard API commands to repeat an action with the same validation and history recording as the buttons."
+    );
+    intro.style.cssText = "color:#91a0b7;font-size:13px;line-height:1.7;";
+    navPanel.appendChild(intro);
+
+    const composeSection = navAddCommandSection(
+        navPanel,
+        "DeployX · Docker Compose",
+        "Run these commands from the DeployX project folder in PowerShell."
+    );
+
+    [
+        {
+            title: "Validate Compose configuration",
+            command: "docker compose config -q",
+            result: "Checks the resolved Compose file without starting containers."
+        },
+        {
+            title: "Build and start the full DeployX stack",
+            command: "docker compose up -d --build",
+            result: "Builds images when needed and starts services in detached mode."
+        },
+        {
+            title: "Rebuild the dashboard and Worker API",
+            command: "docker compose up -d --build deployx-app deployx-worker-api",
+            result: "Use after changing the Flask dashboard or worker source."
+        },
+        {
+            title: "Recreate the Docker-in-Docker builder",
+            command: "docker compose up -d --no-deps deployx-builder",
+            result: "Applies builder service port/network changes without rebuilding dependent services."
+        },
+        {
+            title: "List Compose services",
+            command: "docker compose ps -a",
+            result: "Shows service container state and published ports."
+        },
+        {
+            title: "Follow DeployX service logs",
+            command: "docker compose logs --tail=100 -f deployx-app deployx-worker-api deployx-builder",
+            result: "Streams dashboard, worker and builder logs. Press Ctrl+C to stop following."
+        }
+    ].forEach(item => composeSection.appendChild(
+        navBuildCommandCard(item.title, item.command, item.result)
+    ));
+
+    const networkSection = navAddCommandSection(
+        navPanel,
+        "Docker · Networks & Builder connection",
+        "The build-engine network connects the Worker API to the isolated Docker builder. The Docker API port 2375 is not published on the Windows host."
+    );
+
+    [
+        {
+            title: "List Docker networks",
+            command: "docker network ls",
+            result: "Find the Compose default, build-engine and monitoring networks."
+        },
+        {
+            title: "Inspect the build-engine network",
+            command: "docker network inspect deployx--_build-engine",
+            result: "Shows which containers are attached to the builder network. If your Compose project name changes, use the network name shown by docker network ls."
+        },
+        {
+            title: "Inspect the default DeployX network",
+            command: "docker network inspect deployx--_default",
+            result: "Shows the app and worker service network attachments."
+        },
+        {
+            title: "Verify Worker Docker client and Builder Engine",
+            command: "docker exec deployx-worker-api docker version",
+            result: "Both Client and Server sections should appear."
+        },
+        {
+            title: "Verify Docker Builder API",
+            command: "docker exec deployx-worker-api docker info --format 'Builder: {{.ServerVersion}}'",
+            result: "Prints the Docker Engine version reached by the worker."
+        },
+        {
+            title: "Check builder port mapping",
+            command: "docker port deployx-builder",
+            result: "Shows the localhost-only published application port range. Docker API port 2375 should not appear as a host mapping."
+        }
+    ].forEach(item => networkSection.appendChild(
+        navBuildCommandCard(item.title, item.command, item.result)
+    ));
+
+    const repositorySection = navAddCommandSection(
+        navPanel,
+        "Repository · Build, Deploy & Operate",
+        "Choose a connected repository to generate exact PowerShell commands for its DeployX actions."
+    );
+
+    let repositories;
+    try {
+        repositories = await navRequest("/api/repositories");
+    } catch (error) {
+        navShowMessage(repositorySection, error.message, false);
+        return;
+    }
+
+    if (!repositories.length) {
+        repositorySection.appendChild(navElement("p", "Connect a GitHub repository first."));
+        return;
+    }
+
+    const selectorRow = navElement("div", "");
+    selectorRow.style.cssText = "display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0 16px;";
+    const selectorLabel = navElement("label", "Repository");
+    selectorLabel.style.cssText = "font-size:13px;color:#91a0b7;";
+    const selector = document.createElement("select");
+    selector.className = "button secondary";
+    selector.style.minWidth = "230px";
+    repositories.forEach(repo => {
+        const option = document.createElement("option");
+        option.value = String(repo.id);
+        option.textContent = repo.name + " · " + repo.branch;
+        selector.appendChild(option);
+    });
+    selectorRow.append(selectorLabel, selector);
+    repositorySection.appendChild(selectorRow);
+
+    const repoCommands = navElement("div", "");
+    repositorySection.appendChild(repoCommands);
+
+    const renderRepositoryCommands = async () => {
+        repoCommands.replaceChildren();
+        const selected = repositories.find(repo => String(repo.id) === selector.value);
+        if (!selected) return;
+
+        const slug = (selected.url.split("/").pop() || selected.name).replace(/\\.git$/i, "");
+        const image = "deployx/" + slug.toLowerCase() + ":latest";
+        const container = "deployx-app-" + slug.toLowerCase();
+        const base = "http://localhost:5001/api/repositories/" + selected.id;
+        const api = (action) =>
+            'Invoke-RestMethod -Method Post -Uri "' + base + "/" + action + '"';
+
+        [
+            {
+                title: "Validate project",
+                command: api("test"),
+                result: "Runs the DeployX static project validator and records the result."
+            },
+            {
+                title: "Generate deployment configurations",
+                command: api("generate-configs"),
+                result: "Generates Dockerfile, Compose, Jenkinsfile and deployment documentation; archives an older bundle safely."
+            },
+            {
+                title: "Build source ZIP artifact",
+                command: api("build"),
+                result: "Creates a ZIP artifact and records the file count."
+            },
+            {
+                title: "Build Docker image",
+                command: api("build-image"),
+                result: "Builds a safe source snapshot with the isolated Docker-in-Docker builder."
+            },
+            {
+                title: "Deploy latest Docker image",
+                command: api("deploy-image"),
+                result: "Starts a managed container, allocates a localhost port and waits for its health check."
+            },
+            {
+                title: "Inspect built Docker image",
+                command: 'docker exec deployx-worker-api docker image inspect ' + image + ' --format "Image: {{.RepoTags}} | ID: {{.Id}} | Size: {{.Size}} bytes"',
+                result: "Shows the local builder image tag, ID and size."
+            },
+            {
+                title: "List this repository's managed containers",
+                command: 'docker exec deployx-worker-api docker ps -a --filter "label=com.deployx.repository=' + slug + '"',
+                result: "Shows containers created by DeployX for this repository."
+            },
+            {
+                title: "View application logs",
+                command: "docker exec deployx-worker-api docker logs --tail 100 " + container,
+                result: "Displays the most recent logs for the managed deployment container."
+            },
+            {
+                title: "Stop application",
+                command: "docker exec deployx-worker-api docker stop " + container,
+                result: "Stops the managed application container without deleting it."
+            },
+            {
+                title: "Start application",
+                command: "docker exec deployx-worker-api docker start " + container,
+                result: "Starts an existing stopped managed application container."
+            },
+            {
+                title: "Restart application",
+                command: "docker exec deployx-worker-api docker restart " + container,
+                result: "Restarts the managed application container."
+            }
+        ].forEach(item => repoCommands.appendChild(
+            navBuildCommandCard(item.title, item.command, item.result)
+        ));
+
+        try {
+            const runs = await navRequest("/api/pipeline-runs");
+            const latestDeployment = runs.find(run => {
+                if (run.repository_id !== selected.id || !run.logs) return false;
+                try {
+                    const data = JSON.parse(run.logs);
+                    return Boolean(data.deployment_url);
+                } catch {
+                    return false;
+                }
+            });
+            if (latestDeployment) {
+                const data = JSON.parse(latestDeployment.logs);
+                const live = navCard(
+                    "Latest deployment URL",
+                    "Run #" + latestDeployment.id + " · " +
+                    (data.health || latestDeployment.status)
+                );
+                const link = navElement("a", data.deployment_url);
+                link.href = data.deployment_url;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                link.style.cssText = "display:inline-block;margin-top:8px;color:#60a5fa;";
+                live.appendChild(link);
+                repoCommands.appendChild(live);
+            }
+        } catch (error) {
+            navShowMessage(repoCommands, "Could not load recent deployment URL: " + error.message, false);
+        }
+    };
+
+    selector.addEventListener("change", renderRepositoryCommands);
+    await renderRepositoryCommands();
+}
+
+
 function navRenderRunCards(container, runs) {
     if (runs.length === 0) {
         container.appendChild(
@@ -1368,6 +1685,38 @@ function navRenderRunCards(container, runs) {
             run.status === "failed" ? "#fb7185" : "#93c5fd";
 
         card.appendChild(status);
+
+        if (Array.isArray(run.command_records) && run.command_records.length) {
+            const commandDetails = document.createElement("details");
+            commandDetails.style.marginTop = "12px";
+
+            const commandSummary = navElement(
+                "summary",
+                "Commands & Execution (" + run.command_records.length + ")"
+            );
+            commandSummary.style.cssText = "cursor:pointer;color:#93c5fd;font-size:13px;font-weight:600;";
+            commandDetails.appendChild(commandSummary);
+
+            run.command_records.forEach(command => {
+                const statusLabel = (command.status || "info").toUpperCase();
+                const commandCard = navBuildCommandCard(
+                    (command.label || "Command") + " · " + statusLabel,
+                    command.command || command.copy_command || "",
+                    command.note || command.result || "",
+                    {
+                        environment: command.environment,
+                        executedCommand: command.executed_command,
+                        result: command.result,
+                        status: command.status,
+                        copyable: command.copyable !== false
+                    }
+                );
+                commandCard.style.marginTop = "10px";
+                commandDetails.appendChild(commandCard);
+            });
+
+            card.appendChild(commandDetails);
+        }
 
         if (run.logs) {
             const details = document.createElement("details");
@@ -1594,6 +1943,8 @@ async function navShowView(view) {
         await navRenderRepositories();
     } else if (view === "pipelines" || view === "deployments") {
         await navRenderRuns(view);
+    } else if (view === "commands") {
+        await navRenderCommands();
     } else if (view === "containers") {
         await navRenderContainers();
     } else if (view === "security") {
