@@ -239,6 +239,7 @@ def pipeline_run_commands(run):
     repository_slug = get_repository_folder(repository_url) if repository_url else repository_name
     project_path = f"/workspace/{repository_slug}"
 
+    copyable_worker_command = None
     if payload.get("deployment_url") or stage in {"deployed", "image_deployment", "image_deploy_failed"}:
         action = "deploy-image"
         worker_command = "docker run --detach (managed image deployment)"
@@ -256,6 +257,11 @@ def pipeline_run_commands(run):
             f"PROJECT_PATH={generated_source}; IMAGE_NAME={repository_slug}; "
             "DOCKER_HOST=tcp://deployx-builder:2375"
         )
+        copyable_worker_command = (
+            f"docker exec -e PROJECT_PATH={generated_source} "
+            f"-e IMAGE_NAME={repository_slug} deployx-worker-api "
+            "python /pipeline/build_image.py"
+        )
         detail = (
             f"Image: {payload.get('image', 'deployx/' + repository_slug.lower() + ':latest')}; "
             f"image ID: {payload.get('image_id', 'see run logs')}."
@@ -268,12 +274,17 @@ def pipeline_run_commands(run):
             f"GENERATED_CONFIG_PATH=/artifacts/generated-configs/{repository_slug}"
         )
         detail = (
-            f"Generated files: {', '.join(payload.get('generated_files', [])) or 'see run logs'}."
+            f"Generated files: {', '.join(payload.get('generated_files', [])) or 'see run logs'}. "
+            "Use the dashboard API command to repeat this safely because it archives an older bundle first."
         )
     elif payload.get("artifact") or stage in {"build", "build_failed"}:
         action = "build"
         worker_command = "python /pipeline/build_project.py"
         environment = f"PROJECT_PATH={project_path}"
+        copyable_worker_command = (
+            f"docker exec -e PROJECT_PATH={project_path} deployx-worker-api "
+            "python /pipeline/build_project.py"
+        )
         detail = (
             f"Artifact: {payload.get('artifact', 'see run logs')}; "
             f"files: {payload.get('file_count', 'see run logs')}."
@@ -282,6 +293,10 @@ def pipeline_run_commands(run):
         action = "test"
         worker_command = "python /pipeline/test_project.py"
         environment = f"PROJECT_PATH={project_path}"
+        copyable_worker_command = (
+            f"docker exec -e PROJECT_PATH={project_path} deployx-worker-api "
+            "python /pipeline/test_project.py"
+        )
         detail = (
             f"Checked: {payload.get('checked_count', len(payload.get('checks', [])))} file(s); "
             f"validation status: {payload.get('status', run.get('status'))}."
@@ -306,7 +321,9 @@ def pipeline_run_commands(run):
         },
         {
             "label": "Worker command",
-            "command": worker_command,
+            "command": copyable_worker_command or worker_command,
+            "copyable": copyable_worker_command is not None,
+            "executed_command": worker_command,
             "environment": environment,
             "status": outcome,
             "executed": True,
