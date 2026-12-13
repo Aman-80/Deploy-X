@@ -453,7 +453,10 @@ class WorkerHandler(BaseHTTPRequestHandler):
 
             summary = self.deployment_summary(refreshed)
             successful = (
-                summary["state"] == "running"
+                (
+                    summary["state"] == "running"
+                    and summary["health"] in {"healthy", "not_configured"}
+                )
                 if action in {"start", "restart"}
                 else summary["state"] in {"exited", "created"}
             )
