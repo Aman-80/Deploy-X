@@ -17,5 +17,6 @@ COPY test_project.py /pipeline/test_project.py
 COPY build_project.py /pipeline/build_project.py
 COPY build_image.py /pipeline/build_image.py
 COPY generate_configs.py /pipeline/generate_configs.py
+COPY generators/ /pipeline/generators/
 
 CMD ["python", "/pipeline/checkout.py"]
