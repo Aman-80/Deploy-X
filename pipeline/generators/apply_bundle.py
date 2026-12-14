@@ -316,7 +316,7 @@ def create_preview(
 
     counts = {
         status: sum(1 for item in file_entries if item["status"] == status)
-        for status in ("create", "unchanged", "conflict", "blocked")
+        for status in ("create", "unchanged", "conflict", "merge", "blocked")
     }
     return {
         "status": "success",
