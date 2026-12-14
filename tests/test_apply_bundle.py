@@ -39,7 +39,9 @@ class ApplyBundleTests(unittest.TestCase):
             encoding="utf-8",
         )
         (self.bundle / "DEPLOYMENT-README.md").write_text(
-            "# Generated deployment\n",
+            "# Generated deployment\n"
+            "- `source/`: separate source snapshot used as the Docker build context.\n"
+            "- `source/.dockerignore`: excludes secrets, caches and environment files from image build context.\n",
             encoding="utf-8",
         )
         (self.bundle / "scripts" / "build.sh").write_text(
@@ -148,7 +150,7 @@ class ApplyBundleTests(unittest.TestCase):
     def test_apply_rejects_paths_outside_generated_file_allowlist(self):
         preview = create_preview("demo-repo", self.repository, self.bundle)
 
-        with self.assertRaisesRegex(PreviewError, "not approved for applying"):
+        with self.assertRaisesRegex(PreviewError, "path is not safe"):
             apply_preview(
                 "demo-repo",
                 preview["preview_id"],
