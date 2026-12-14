@@ -902,6 +902,64 @@ def generate_repository_configs(repository_id):
     return jsonify(result), http_status
 
 
+@app.post("/api/repositories/<int:repository_id>/preview-configs")
+def preview_repository_configs(repository_id):
+    repo = get_repository(repository_id)
+    if repo is None:
+        return jsonify({"error": "Repository not found."}), 404
+
+    repo_name = get_repository_folder(repo["url"])
+    repository_path = os.path.join(REPOSITORIES_PATH, repo_name)
+    if not os.path.isdir(repository_path):
+        return jsonify({"error": "Repository has not been checked out yet."}), 404
+
+    return worker_post(
+        "preview-configs",
+        {"repository": repo_name},
+        timeout=35
+    )
+
+
+@app.post("/api/repositories/<int:repository_id>/apply-configs")
+def apply_repository_configs(repository_id):
+    repo = get_repository(repository_id)
+    if repo is None:
+        return jsonify({"error": "Repository not found."}), 404
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "A JSON approval object is required."}), 400
+
+    preview_id = data.get("preview_id")
+    approved_files = data.get("approved_files")
+    overwrite_files = data.get("overwrite_files", [])
+
+    if (
+        not isinstance(preview_id, str)
+        or not isinstance(approved_files, list)
+        or not isinstance(overwrite_files, list)
+    ):
+        return jsonify({
+            "error": "A preview ID and approved file lists are required."
+        }), 400
+
+    repo_name = get_repository_folder(repo["url"])
+    repository_path = os.path.join(REPOSITORIES_PATH, repo_name)
+    if not os.path.isdir(repository_path):
+        return jsonify({"error": "Repository has not been checked out yet."}), 404
+
+    return worker_post(
+        "apply-configs",
+        {
+            "repository": repo_name,
+            "preview_id": preview_id,
+            "approved_files": approved_files,
+            "overwrite_files": overwrite_files,
+        },
+        timeout=45
+    )
+
+
 @app.get("/api/repositories/<int:repository_id>/versions")
 def list_repository_image_versions(repository_id):
     repo = get_repository(repository_id)
