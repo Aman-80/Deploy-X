@@ -34,6 +34,7 @@ class WorkerPreviewApiTests(unittest.TestCase):
             encoding="utf-8",
         )
         (self.bundle / "source").mkdir(parents=True)
+        (self.bundle / "scripts").mkdir(parents=True)
         (self.bundle / "Dockerfile").write_text(
             "FROM python:3.12-slim\n",
             encoding="utf-8",
