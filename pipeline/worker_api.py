@@ -864,6 +864,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
             image_version = (
                 "v" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
                 + "-" + commit_suffix.lower()
+                + f"-{time.time_ns() % 100000000:08d}"
             )
 
             result = subprocess.run(
@@ -985,6 +986,25 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 return
 
             image_id = image_inspect.stdout.strip()
+            image_labels_result = subprocess.run(
+                [
+                    "docker", "image", "inspect", image_tag,
+                    "--format", "{{json .Config.Labels}}",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            try:
+                image_labels = json.loads(image_labels_result.stdout) if image_labels_result.returncode == 0 else {}
+            except (ValueError, TypeError):
+                image_labels = {}
+            if not isinstance(image_labels, dict):
+                image_labels = {}
+
+            if image_version == "latest":
+                image_version = image_labels.get("com.deployx.version", "legacy")
             candidate_name = (
                 f"{container_name}-candidate-{time.time_ns()}"
                 if replacing_existing
