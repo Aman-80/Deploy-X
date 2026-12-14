@@ -902,6 +902,276 @@ def generate_repository_configs(repository_id):
     return jsonify(result), http_status
 
 
+@app.get("/api/repositories/<int:repository_id>/versions")
+def list_repository_image_versions(repository_id):
+    repo = get_repository(repository_id)
+    if repo is None:
+        return jsonify({"error": "Repository not found."}), 404
+
+    repository_name = get_repository_folder(repo["url"])
+    image_prefix = f"deployx/{repository_name.lower()}:"
+
+    with get_db() as db:
+        rows = db.execute(
+            """
+            SELECT id, started_at, logs
+            FROM pipeline_runs
+            WHERE repository_id = ?
+              AND stage = 'image_build'
+              AND status = 'success'
+            ORDER BY id DESC
+            LIMIT 100
+            """,
+            (repository_id,)
+        ).fetchall()
+
+        deployment = db.execute(
+            """
+            SELECT logs
+            FROM pipeline_runs
+            WHERE repository_id = ?
+              AND stage IN ('deployed', 'rollback')
+              AND status = 'success'
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (repository_id,)
+        ).fetchone()
+
+    deployed_version = None
+    if deployment:
+        try:
+            deployment_data = json.loads(deployment["logs"])
+            deployed_version = deployment_data.get("version")
+        except (ValueError, TypeError):
+            deployed_version = None
+
+    versions = []
+    seen = set()
+
+    for row in rows:
+        try:
+            build_data = json.loads(row["logs"] or "{}")
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(build_data, dict):
+            continue
+
+        entries = []
+        previous = build_data.get("previous_image")
+        if isinstance(previous, dict):
+            entries.append({
+                "image": previous.get("image"),
+                "version": previous.get("version"),
+                "image_id": previous.get("image_id"),
+                "legacy": bool(previous.get("legacy")),
+                "source": "preserved_previous_image",
+            })
+
+        entries.append({
+            "image": build_data.get("versioned_image"),
+            "version": build_data.get("version"),
+            "image_id": build_data.get("image_id"),
+            "legacy": False,
+            "source": "image_build",
+        })
+
+        for entry in entries:
+            image = entry.get("image")
+            version = entry.get("version")
+            if (
+                not isinstance(image, str)
+                or not image.startswith(image_prefix)
+                or not isinstance(version, str)
+                or image in seen
+            ):
+                continue
+
+            tag = image[len(image_prefix):]
+            if not re.fullmatch(
+                r"(?:v[0-9A-Za-z][0-9A-Za-z._-]{0,120}|legacy-[0-9A-Za-z][0-9A-Za-z._-]{0,120})",
+                tag,
+            ):
+                continue
+
+            seen.add(image)
+            versions.append({
+                "image": image,
+                "version": version,
+                "image_id": entry.get("image_id"),
+                "legacy": entry.get("legacy", False),
+                "run_id": row["id"],
+                "created_at": row["started_at"],
+                "is_current": version == deployed_version,
+            })
+
+    return jsonify({
+        "repository_id": repository_id,
+        "repository": repository_name,
+        "deployed_version": deployed_version,
+        "count": len(versions),
+        "versions": versions,
+    }), 200
+
+
+@app.post("/api/repositories/<int:repository_id>/rollback")
+def rollback_repository_image(repository_id):
+    repo = get_repository(repository_id)
+    if repo is None:
+        return jsonify({"error": "Repository not found."}), 404
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "A JSON object with an image version is required."}), 400
+
+    selected_image = data.get("image")
+    repository_name = get_repository_folder(repo["url"])
+    image_prefix = f"deployx/{repository_name.lower()}:"
+
+    if (
+        not isinstance(selected_image, str)
+        or not selected_image.startswith(image_prefix)
+    ):
+        return jsonify({"error": "Selected image does not belong to this repository."}), 400
+
+    selected_tag = selected_image[len(image_prefix):]
+    if not re.fullmatch(
+        r"(?:v[0-9A-Za-z][0-9A-Za-z._-]{0,120}|legacy-[0-9A-Za-z][0-9A-Za-z._-]{0,120})",
+        selected_tag,
+    ):
+        return jsonify({"error": "Invalid immutable image version."}), 400
+
+    with get_db() as db:
+        build_rows = db.execute(
+            """
+            SELECT id, logs
+            FROM pipeline_runs
+            WHERE repository_id = ?
+              AND stage = 'image_build'
+              AND status = 'success'
+            ORDER BY id DESC
+            LIMIT 100
+            """,
+            (repository_id,)
+        ).fetchall()
+
+        config_run = db.execute(
+            """
+            SELECT id, logs
+            FROM pipeline_runs
+            WHERE repository_id = ?
+              AND stage = 'config_generation'
+              AND status = 'success'
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (repository_id,)
+        ).fetchone()
+
+    recorded_images = set()
+    for row in build_rows:
+        try:
+            build_data = json.loads(row["logs"] or "{}")
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(build_data, dict):
+            continue
+
+        if isinstance(build_data.get("versioned_image"), str):
+            recorded_images.add(build_data["versioned_image"])
+        previous = build_data.get("previous_image")
+        if isinstance(previous, dict) and isinstance(previous.get("image"), str):
+            recorded_images.add(previous["image"])
+
+    if selected_image not in recorded_images:
+        return jsonify({
+            "error": "This image version is not recorded as a successful DeployX build."
+        }), 404
+
+    if config_run is None:
+        return jsonify({
+            "error": "No successful deployment configuration is available for this repository."
+        }), 409
+
+    try:
+        config_data = json.loads(config_run["logs"] or "{}")
+    except (ValueError, TypeError):
+        return jsonify({"error": "The deployment configuration record is invalid."}), 500
+
+    ports = config_data.get("ports")
+    container_port = ports.get("application_container_port") if isinstance(ports, dict) else None
+    if (
+        isinstance(container_port, bool)
+        or not isinstance(container_port, int)
+        or not 1 <= container_port <= 65535
+    ):
+        return jsonify({"error": "The saved application container port is invalid."}), 409
+
+    started = datetime.now(timezone.utc)
+    with get_db() as db:
+        cursor = db.execute(
+            """
+            INSERT INTO pipeline_runs (
+                repository_id, repository_name, branch,
+                stage, status, started_at, logs
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                repo["id"], repo["name"], repo["branch"],
+                "rollback", "running", started.isoformat(),
+                json.dumps({
+                    "message": "Rolling back to a previously successful immutable image.",
+                    "image": selected_image,
+                })
+            )
+        )
+        rollback_run_id = cursor.lastrowid
+
+    response, http_status = worker_post(
+        "deploy-image",
+        {
+            "repository": repository_name,
+            "container_port": container_port,
+            "image_tag": selected_image,
+        },
+        timeout=180
+    )
+    result = response.get_json(silent=True) or {
+        "error": "No valid response from the deployment worker."
+    }
+    successful = (
+        http_status == 200
+        and result.get("status") == "success"
+        and result.get("health") == "healthy"
+    )
+    finished = datetime.now(timezone.utc)
+    duration = round((finished - started).total_seconds(), 2)
+    result["rollback"] = True
+    result["rolled_back_to"] = selected_image
+    result["rollback_run_id"] = rollback_run_id
+
+    with get_db() as db:
+        db.execute(
+            """
+            UPDATE pipeline_runs
+            SET status = ?, stage = ?, finished_at = ?,
+                duration_seconds = ?, logs = ?
+            WHERE id = ?
+            """,
+            (
+                "success" if successful else "failed",
+                "rollback" if successful else "rollback_failed",
+                finished.isoformat(), duration,
+                json.dumps(result)[:10000], rollback_run_id
+            )
+        )
+
+    result["pipeline_status"] = "success" if successful else "failed"
+    result["duration_seconds"] = duration
+    return jsonify(result), http_status
+
+
 @app.post("/api/repositories/<int:repository_id>/deploy-image")
 def deploy_repository_image(repository_id):
     repo = get_repository(repository_id)
