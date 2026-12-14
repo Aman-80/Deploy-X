@@ -630,6 +630,7 @@ def _generate_jenkinsfile(host_port: int) -> str:
                     test -f nginx.conf
                     test -d source
                     test -f scripts/validate.sh
+                    test -f scripts/test.sh
                     test -f scripts/build.sh
                     test -f scripts/deploy.sh
                     test -f scripts/healthcheck.sh
@@ -637,6 +638,12 @@ def _generate_jenkinsfile(host_port: int) -> str:
                     case "$port" in ''|*[!0-9]*) echo "Invalid DEPLOYX_HOST_PORT"; exit 1 ;; esac
                     test "$port" -ge 1 && test "$port" -le 65535
                 ''' + "'''" + r'''
+            }
+        }
+
+        stage('Project Tests') {
+            steps {
+                sh 'bash scripts/test.sh'
             }
         }
 
