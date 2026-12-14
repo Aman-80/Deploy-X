@@ -116,7 +116,7 @@ def compose_environment_block(environment_variables: dict[str, str]) -> str:
 
     lines = ["    environment:\n"]
     for name, default in sorted(environment_variables.items()):
-        lines.append(f'      {name}: "${{{{name}:-{default}}}"\n')
+        lines.append(f'      {name}: "${{{name}:-{default}}}"\n')
     return "".join(lines)
 
 
@@ -155,10 +155,10 @@ echo "Application image build completed."
     deploy = f'''#!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${{BASH_SOURCE[0]}}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-IMAGE="${{{DEPLOYX_IMAGE:-deployx/{image_name}:generated}}"
+IMAGE="${{DEPLOYX_IMAGE:-deployx/{image_name}:generated}}"
 docker image inspect "$IMAGE" >/dev/null 2>&1 || {{
     echo "Image not found: $IMAGE" >&2
     echo "Run 'bash scripts/build.sh' before deployment." >&2
@@ -173,8 +173,8 @@ echo "Deployment started. Run 'bash scripts/healthcheck.sh' to verify readiness.
     healthcheck = f'''#!/usr/bin/env bash
 set -Eeuo pipefail
 
-PORT="${{{DEPLOYX_HOST_PORT:-{host_port}}}"
-HEALTH_PATH="${{{DEPLOYX_HEALTHCHECK_PATH:-/}}"
+PORT="${{DEPLOYX_HOST_PORT:-{host_port}}}"
+HEALTH_PATH="${{DEPLOYX_HEALTHCHECK_PATH:-/}}"
 
 case "$PORT" in
     ""|*[!0-9]*) echo "DEPLOYX_HOST_PORT must be numeric." >&2; exit 1 ;;
@@ -188,7 +188,7 @@ case "$HEALTH_PATH" in
     *) echo "DEPLOYX_HEALTHCHECK_PATH must begin with /." >&2; exit 1 ;;
 esac
 
-URL="${{{DEPLOYX_HEALTHCHECK_URL:-http://127.0.0.1:${{{PORT}}${{{HEALTH_PATH}}}}"
+URL="${{DEPLOYX_HEALTHCHECK_URL:-http://127.0.0.1:${{PORT}}${{HEALTH_PATH}}}}"
 command -v curl >/dev/null 2>&1 || {{
     echo "curl is required for HTTP health verification." >&2
     exit 1
@@ -202,7 +202,7 @@ for attempt in $(seq 1 30); do
             exit 0
             ;;
     esac
-    echo "Waiting for $URL (attempt $attempt/30; HTTP ${{{STATUS:-no response}})..."
+    echo "Waiting for $URL (attempt $attempt/30; HTTP ${{STATUS:-no response}})..."
     sleep 3
 done
 
