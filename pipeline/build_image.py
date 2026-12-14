@@ -4,6 +4,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 try:
@@ -33,6 +35,70 @@ def build_image():
         )
 
     image_tag = f"deployx/{image_name}:latest"
+    version = os.environ.get("IMAGE_VERSION", "").strip()
+    if not version:
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        version = f"v{timestamp}-{time.time_ns() % 1000000:06d}"
+    if not re.fullmatch(r"v[0-9A-Za-z][0-9A-Za-z._-]{0,120}", version):
+        raise ValueError("Invalid immutable Docker image version.")
+
+    versioned_image = f"deployx/{image_name}:{version}"
+    previous_image = None
+    preserve = subprocess.run(
+        [
+            "docker", "image", "inspect", image_tag,
+            "--format", "{{json .}}",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+        env={**os.environ, "DOCKER_HOST": DOCKER_HOST},
+    )
+
+    if preserve.returncode == 0:
+        try:
+            old_data = json.loads(preserve.stdout)
+            if isinstance(old_data, list):
+                old_image = old_data[0] if old_data else None
+            else:
+                old_image = old_data
+        except (ValueError, TypeError, IndexError):
+            old_image = None
+
+        if isinstance(old_image, dict):
+            old_id = old_image.get("Id", "")
+            old_labels = (old_image.get("Config") or {}).get("Labels") or {}
+            old_version = old_labels.get("com.deployx.version")
+            if old_version and re.fullmatch(r"v[0-9A-Za-z][0-9A-Za-z._-]{0,120}", old_version):
+                old_tag = f"deployx/{image_name}:{old_version}"
+                previous_version = old_version
+                legacy = False
+            else:
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                previous_version = f"legacy-{stamp}-{time.time_ns() % 1000000:06d}"
+                old_tag = f"deployx/{image_name}:{previous_version}"
+                legacy = True
+
+            tag_result = subprocess.run(
+                ["docker", "image", "tag", image_tag, old_tag],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+                env={**os.environ, "DOCKER_HOST": DOCKER_HOST},
+            )
+            if tag_result.returncode != 0:
+                raise RuntimeError(
+                    "Could not preserve the previously deployed image before build: "
+                    + (tag_result.stderr or "")[-2000:]
+                )
+            previous_image = {
+                "image": old_tag,
+                "version": previous_version,
+                "image_id": old_id,
+                "legacy": legacy,
+            }
 
     with tempfile.TemporaryDirectory(prefix="deployx-build-") as temporary:
         context = Path(temporary) / "context"
@@ -46,6 +112,10 @@ def build_image():
             "docker", "build",
             "--file", str(safe_dockerfile),
             "--tag", image_tag,
+            "--tag", versioned_image,
+            "--label", "com.deployx.managed=true",
+            "--label", f"com.deployx.repository={image_name}",
+            "--label", f"com.deployx.version={version}",
             str(context),
         ]
 
@@ -63,7 +133,7 @@ def build_image():
             raise RuntimeError(output[-8000:] or "Docker image build failed.")
 
         inspect = subprocess.run(
-            ["docker", "image", "inspect", image_tag, "--format", "{{.Id}}"],
+            ["docker", "image", "inspect", versioned_image, "--format", "{{.Id}}"],
             capture_output=True,
             text=True,
             timeout=30,
@@ -76,6 +146,9 @@ def build_image():
         return {
             "status": "success",
             "image": image_tag,
+            "version": version,
+            "versioned_image": versioned_image,
+            "previous_image": previous_image,
             "image_id": inspect.stdout.strip(),
             "build_context_files": copy_result["copied_files"],
             "excluded_files": copy_result["skipped_files"],
@@ -103,15 +176,29 @@ def build_image():
                     ),
                 },
                 {
-                    "label": "Verify image",
+                    "label": "Preserve previous image",
+                    "command": (
+                        "docker exec deployx-worker-api docker image tag "
+                        + image_tag + " " + (previous_image["image"] if previous_image else versioned_image)
+                    ),
+                    "status": "success" if previous_image else "skipped",
+                    "executed": bool(previous_image),
+                    "result": (
+                        f"Previous image preserved as {previous_image['image']}."
+                        if previous_image
+                        else "No previous latest image existed."
+                    ),
+                },
+                {
+                    "label": "Verify immutable image version",
                     "command": (
                         "docker exec deployx-worker-api docker image inspect "
-                        + image_tag + " --format \"Image: {{.RepoTags}} | ID: {{.Id}} | Size: {{.Size}} bytes\""
+                        + versioned_image + " --format \"Image: {{.RepoTags}} | ID: {{.Id}} | Size: {{.Size}} bytes\""
                     ),
-                    "executed_command": "docker image inspect " + image_tag + " --format {{.Id}}",
+                    "executed_command": "docker image inspect " + versioned_image + " --format {{.Id}}",
                     "status": "success",
                     "executed": True,
-                    "result": "Docker image inspection returned an image ID.",
+                    "result": f"Version {version} is available as {versioned_image}.",
                 },
             ],
         }
