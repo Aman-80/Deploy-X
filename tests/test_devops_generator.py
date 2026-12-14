@@ -103,6 +103,7 @@ class DevOpsAssetTests(unittest.TestCase):
 
             expected = {
                 "Dockerfile",
+                ".dockerignore",
                 "docker-compose.yml",
                 "Jenkinsfile",
                 "nginx.conf",
