@@ -63,6 +63,7 @@ For supported projects, the generator produces a set of deployment files tailore
 | `.env.example` | List detected runtime environment variables with safe placeholders |
 | `.gitignore` | Keep real environment files, logs and local backups out of source control |
 | `scripts/validate.sh` | Validate Docker and Compose configuration |
+| `scripts/test.sh` | Run an optional operator-configured project test command |
 | `scripts/build.sh` | Build the application image |
 | `scripts/deploy.sh` | Start the generated stack using the selected image |
 | `scripts/healthcheck.sh` | Verify the deployed HTTP endpoint |
@@ -191,6 +192,16 @@ docker compose down
 ```
 
 Avoid `docker compose down -v` unless you intentionally want to delete DeployX's persistent volumes and their contents.
+
+## Unit tests
+
+The repository includes standard-library unit tests for the generated DevOps bundle. They do not invoke Docker or execute application code.
+
+```bash
+python -m unittest discover -s tests
+```
+
+These checks are provided for the development workflow; run them when preparing or validating a local change.
 
 ## Repository structure
 
