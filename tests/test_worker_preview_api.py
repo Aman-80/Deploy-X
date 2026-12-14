@@ -38,6 +38,23 @@ class WorkerPreviewApiTests(unittest.TestCase):
             "FROM python:3.12-slim\n",
             encoding="utf-8",
         )
+        (self.bundle / "Jenkinsfile").write_text(
+            "pipeline {\n"
+            "  sh '''\n"
+            "    test -f Dockerfile\n"
+            "    test -f docker-compose.yml\n"
+            "    test -f source/Dockerfile\n"
+            "    test -d source\n"
+            "  '''\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (self.bundle / "scripts" / "validate.sh").write_text(
+            "test -f Dockerfile\n"
+            "test -f docker-compose.yml\n"
+            "test -f source/Dockerfile\n",
+            encoding="utf-8",
+        )
         (self.bundle / ".dockerignore").write_text(
             ".git\n.env\n.env.*\n",
             encoding="utf-8",
@@ -95,7 +112,7 @@ class WorkerPreviewApiTests(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertEqual(preview["status"], "success")
-        self.assertEqual(preview["summary"]["create"], 4)
+        self.assertEqual(preview["summary"]["create"], 6)
         self.assertEqual(preview["summary"]["merge"], 1)
         self.assertTrue(preview["preview_id"])
 
@@ -108,6 +125,8 @@ class WorkerPreviewApiTests(unittest.TestCase):
                     "Dockerfile",
                     "docker-compose.yml",
                     "DEPLOYMENT-README.md",
+                    "Jenkinsfile",
+                    "scripts/validate.sh",
                     ".gitignore",
                 ],
                 "overwrite_files": [],
@@ -122,6 +141,14 @@ class WorkerPreviewApiTests(unittest.TestCase):
             (self.repository / "docker-compose.yml").read_text(encoding="utf-8"),
         )
         self.assertFalse((self.repository / "source").exists())
+        applied_jenkins = (self.repository / "Jenkinsfile").read_text(encoding="utf-8")
+        applied_validate = (
+            self.repository / "scripts" / "validate.sh"
+        ).read_text(encoding="utf-8")
+        for content in (applied_jenkins, applied_validate):
+            self.assertIn("test -f .dockerignore", content)
+            self.assertNotIn("source/Dockerfile", content)
+            self.assertNotIn("test -d source", content)
         merged_ignore = (self.repository / ".gitignore").read_text(encoding="utf-8")
         for rule in (".venv", "__pycache__/", ".DS_Store", "*.sqlite3",
                      ".env", ".env.*", "!.env.example", "*.log", ".deployx-backup/"):
