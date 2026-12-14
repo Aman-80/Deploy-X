@@ -143,20 +143,20 @@ class DevOpsAssetTests(unittest.TestCase):
             bundle = Path(directory) / "generated"
             root.mkdir()
             app_source = (
-                'import os\\n'
-                'from flask import Flask\\n'
-                'app = Flask(__name__)\\n'
-                'DB_PATH = "/data/app.db"\\n'
-                'DATABASE_URL = os.getenv("DATABASE_URL")\\n'
-                'PORT = int(os.getenv("PORT", "5000"))\\n'
-                '@app.route("/")\\n'
-                'def home():\\n'
-                '    return "hello"\\n'
+                'import os\n'
+                'from flask import Flask\n'
+                'app = Flask(__name__)\n'
+                'DB_PATH = "/data/app.db"\n'
+                'DATABASE_URL = os.getenv("DATABASE_URL")\n'
+                'PORT = int(os.getenv("PORT", "5000"))\n'
+                '@app.route("/")\n'
+                'def home():\n'
+                '    return "hello"\n'
             )
             (root / "app.py").write_text(app_source, encoding="utf-8")
-            (root / "requirements.txt").write_text("Flask\\n", encoding="utf-8")
+            (root / "requirements.txt").write_text("Flask\n", encoding="utf-8")
             (root / ".env").write_text(
-                "DATABASE_URL=must-not-be-copied\\n",
+                "DATABASE_URL=must-not-be-copied\n",
                 encoding="utf-8",
             )
 
