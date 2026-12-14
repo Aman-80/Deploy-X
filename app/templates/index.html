@@ -492,6 +492,9 @@ configButton.addEventListener("click", async () => {
     configButton.textContent = "Generating...";
     configResult.textContent =
         "Inspecting the project and creating a separate deployment bundle...";
+    previewButton.hidden = true;
+    previewResult.replaceChildren();
+    activeConfigPreview = null;
 
     try {
         const response = await fetch(
