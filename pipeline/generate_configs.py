@@ -20,6 +20,19 @@ try:
 except ImportError:  # Supports direct execution from the pipeline directory.
     from detect_project import detect_project
 
+try:
+    from .generators.devops_assets import (
+        compose_environment_block,
+        detect_environment_variables,
+        write_support_files,
+    )
+except ImportError:  # Supports direct execution from the pipeline directory.
+    from generators.devops_assets import (
+        compose_environment_block,
+        detect_environment_variables,
+        write_support_files,
+    )
+
 
 IGNORED_DIRS = {
     ".git",
@@ -530,8 +543,12 @@ def _generate_compose(
     host_port: int,
     has_nginx_proxy: bool,
     storage_directories: list[str] | None = None,
+    image_name: str = "application",
+    environment_variables: dict[str, str] | None = None,
 ) -> str:
-    published_port = f'"${{DEPLOYX_HOST_PORT:-{host_port}}}:80"'
+    published_port = f'"${{{DEPLOYX_HOST_PORT:-{host_port}}}:80"'
+    image_reference = f'"${{{DEPLOYX_IMAGE:-deployx/{image_name}:generated}}"'
+    environment_block = compose_environment_block(environment_variables or {})
     storage_directories = storage_directories or []
     storage_mount_lines = "".join(
         f"      - {_storage_volume_name(directory)}:{directory}\n"
@@ -547,6 +564,7 @@ def _generate_compose(
     if is_static:
         return f'''services:
   app:
+    image: {image_reference}
     build:
       context: ./source
       dockerfile: Dockerfile
@@ -563,14 +581,14 @@ def _generate_compose(
 
     return f'''services:
   app:
+    image: {image_reference}
     build:
       context: ./source
       dockerfile: Dockerfile
     init: true
-    restart: unless-stopped
     expose:
       - "{app_port}"
-{storage_service_block}
+{environment_block}{storage_service_block}    restart: unless-stopped
   nginx:
     image: nginx:alpine
     init: true
@@ -582,9 +600,7 @@ def _generate_compose(
       app:
         condition: service_healthy
     restart: unless-stopped
-{top_level_volumes}'''
-
-
+{top_level_volumes}
 def _generate_jenkinsfile(host_port: int) -> str:
     # Use a plain string (not an f-string) so Groovy braces remain untouched.
     pipeline = r'''pipeline {
@@ -611,6 +627,10 @@ def _generate_jenkinsfile(host_port: int) -> str:
                     test -f source/Dockerfile
                     test -f nginx.conf
                     test -d source
+                    test -f scripts/validate.sh
+                    test -f scripts/build.sh
+                    test -f scripts/deploy.sh
+                    test -f scripts/healthcheck.sh
                     port="${DEPLOYX_HOST_PORT:-__HOST_PORT__}"
                     case "$port" in ''|*[!0-9]*) echo "Invalid DEPLOYX_HOST_PORT"; exit 1 ;; esac
                     test "$port" -ge 1 && test "$port" -le 65535
@@ -627,7 +647,7 @@ def _generate_jenkinsfile(host_port: int) -> str:
 
         stage('Docker Build') {
             steps {
-                sh 'docker compose build'
+                sh 'bash scripts/build.sh'
             }
         }
 
@@ -640,50 +660,13 @@ def _generate_jenkinsfile(host_port: int) -> str:
 
         stage('Deploy') {
             steps {
-                sh ''' + "'''" + r'''
-                    set -eu
-                    export DEPLOYX_HOST_PORT="${DEPLOYX_HOST_PORT:-__HOST_PORT__}"
-                    docker compose up -d
-                    docker compose ps
-                ''' + "'''" + r'''
+                sh 'bash scripts/deploy.sh'
             }
         }
 
         stage('Health Verification') {
             steps {
-                sh ''' + "'''" + r'''
-                    set -eu
-                    port="${DEPLOYX_HOST_PORT:-__HOST_PORT__}"
-                    health_path="${DEPLOYX_HEALTHCHECK_PATH:-/}"
-                    case "$health_path" in
-                        /*) ;;
-                        *) echo "DEPLOYX_HEALTHCHECK_PATH must begin with /"; exit 1 ;;
-                    esac
-                    url="http://127.0.0.1:${port}${health_path}"
-                    attempt=1
-                    while [ "$attempt" -le 30 ]; do
-                        status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$url" 2>/dev/null || true)"
-                        case "$status" in
-                            2[0-9][0-9]|3[0-9][0-9])
-                                echo "Application health endpoint responded with HTTP ${status}."
-                                docker compose ps
-                                exit 0
-                                ;;
-                        esac
-                        if [ -n "$status" ]; then
-                            echo "Health endpoint returned HTTP ${status}; expecting 2xx or 3xx."
-                        else
-                            echo "Health endpoint is not reachable yet."
-                        fi
-                        echo "Waiting for application health (${attempt}/30)..."
-                        sleep 3
-                        attempt=$((attempt + 1))
-                    done
-                    echo "Application did not become reachable at ${url}."
-                    docker compose ps || true
-                    docker compose logs --no-color --tail=100 || true
-                    exit 1
-                ''' + "'''" + r'''
+                sh 'bash scripts/healthcheck.sh'
             }
         }
     }
