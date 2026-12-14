@@ -242,6 +242,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
             "name": container_name,
             "repository": repo_name,
             "image": config.get("Image", "unknown"),
+            "image_tag": labels.get("com.deployx.image", config.get("Image", "unknown")),
+            "version": labels.get("com.deployx.version", "legacy"),
             "image_id": inspected.get("Image", ""),
             "container_id": inspected.get("Id", "")[:12],
             "state": state.get("Status", "unknown"),
@@ -843,12 +845,34 @@ class WorkerHandler(BaseHTTPRequestHandler):
 
                 project_path = resolved_source
 
+            commit_result = subprocess.run(
+                [
+                    "git", "-C", repository_path,
+                    "rev-parse", "--short=8", "HEAD",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            commit_suffix = (
+                commit_result.stdout.strip()
+                if commit_result.returncode == 0
+                and re.fullmatch(r"[a-fA-F0-9]{7,12}", commit_result.stdout.strip())
+                else f"{time.time_ns() % 1000000:06d}"
+            )
+            image_version = (
+                "v" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+                + "-" + commit_suffix.lower()
+            )
+
             result = subprocess.run(
                 [ "python", "/pipeline/build_image.py" ],
                 env={
                     **os.environ,
                     "PROJECT_PATH": project_path,
                     "IMAGE_NAME": repo_name,
+                    "IMAGE_VERSION": image_version,
                 },
                 capture_output=True,
                 text=True,
@@ -900,7 +924,25 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 send_json(self, 400, {"error": "Invalid application container port."})
                 return
 
-            image_tag = f"deployx/{repo_name.lower()}:latest"
+            image_prefix = f"deployx/{repo_name.lower()}:"
+            image_tag = data.get("image_tag") or (image_prefix + "latest")
+            if (
+                not isinstance(image_tag, str)
+                or not image_tag.startswith(image_prefix)
+            ):
+                send_json(self, 400, {
+                    "error": "Image tag must belong to this DeployX repository."
+                })
+                return
+
+            image_version = image_tag[len(image_prefix):]
+            if not re.fullmatch(
+                r"(?:latest|v[0-9A-Za-z][0-9A-Za-z._-]{0,120}|legacy-[0-9A-Za-z][0-9A-Za-z._-]{0,120})",
+                image_version,
+            ):
+                send_json(self, 400, {"error": "Invalid image version tag."})
+                return
+
             container_name = f"deployx-app-{repo_name.lower()}"
 
             existing = subprocess.run(
@@ -993,6 +1035,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     "--restart", "unless-stopped",
                     "--label", "com.deployx.managed=true",
                     "--label", f"com.deployx.repository={repo_name}",
+                    "--label", f"com.deployx.version={image_version}",
+                    "--label", f"com.deployx.image={image_tag}",
                     "--publish", f"{host_port}:{container_port}",
                     "--memory", "512m",
                     "--cpus", "1.0",
@@ -1150,6 +1194,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         "status": "success",
                         "container": container_name,
                         "image": image_tag,
+                        "image_tag": image_tag,
+                        "version": image_version,
                         "image_id": image_id,
                         "container_port": container_port,
                         "host_port": host_port,
