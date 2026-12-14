@@ -124,7 +124,7 @@ def _script_files(*, image_name: str, host_port: int) -> dict[str, str]:
     validate = r'''#!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${{{BASH_SOURCE[0]}}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 command -v docker >/dev/null 2>&1 || {
@@ -144,7 +144,7 @@ echo "DeployX configuration validation passed."
     build = r'''#!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${{{BASH_SOURCE[0]}}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 bash scripts/validate.sh
@@ -155,7 +155,7 @@ echo "Application image build completed."
     deploy = f'''#!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${{{BASH_SOURCE[0]}}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 IMAGE="${{{DEPLOYX_IMAGE:-deployx/{image_name}:generated}}"
@@ -215,10 +215,10 @@ exit 1
     rollback = r'''#!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${{{BASH_SOURCE[0]}}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-if [[ -z "${{{ROLLBACK_IMAGE:-}}" ]]; then
+if [[ -z "${ROLLBACK_IMAGE:-}" ]]; then
     echo "Set ROLLBACK_IMAGE to a previously built image tag." >&2
     echo "Example: ROLLBACK_IMAGE=deployx/my-app:previous bash scripts/rollback.sh" >&2
     exit 1
