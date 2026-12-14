@@ -77,6 +77,7 @@ class DevOpsAssetTests(unittest.TestCase):
             self.assertIn("API_KEY=CHANGE_ME", (bundle / ".env.example").read_text())
             self.assertIn(".env", (bundle / ".gitignore").read_text())
             self.assertIn("docker compose build app", (bundle / "scripts/build.sh").read_text())
+            self.assertIn("DEPLOYX_TEST_COMMAND", (bundle / "scripts/test.sh").read_text())
             self.assertIn("ROLLBACK_IMAGE", (bundle / "scripts/rollback.sh").read_text())
 
     def test_static_project_generates_complete_review_bundle_without_modifying_source(self):
@@ -109,6 +110,7 @@ class DevOpsAssetTests(unittest.TestCase):
                 ".gitignore",
                 "Makefile",
                 "scripts/validate.sh",
+                "scripts/test.sh",
                 "scripts/build.sh",
                 "scripts/deploy.sh",
                 "scripts/healthcheck.sh",
