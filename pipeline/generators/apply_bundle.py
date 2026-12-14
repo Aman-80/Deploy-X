@@ -129,6 +129,12 @@ def _read_generated_files(bundle_root: Path) -> dict[str, str]:
                 raise PreviewError(
                     "Generated Compose file must contain exactly one build context pointing to ./source."
                 )
+        elif relative == "DEPLOYMENT-README.md":
+            content = content.replace(
+                "- `source/`: separate source snapshot used as the Docker build context.\n"
+                "- `source/.dockerignore`: excludes secrets, caches and environment files from image build context.\n",
+                "- Source files remain in the checked-out repository; the applied Compose file builds from the repository root.\n",
+            )
         generated[relative] = content
 
     required = {"Dockerfile", "docker-compose.yml", "DEPLOYMENT-README.md"}
