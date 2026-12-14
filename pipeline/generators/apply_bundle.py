@@ -154,6 +154,31 @@ def _read_generated_files(bundle_root: Path) -> dict[str, str]:
                 raise PreviewError(
                     "Generated Compose file must contain exactly one build context pointing to ./source."
                 )
+        elif relative == "Jenkinsfile":
+            content, jenkins_dockerfile_checks = re.subn(
+                r"(?m)^([ \t]*)test -f source/Dockerfile[ \t]*$",
+                r"\1test -f .dockerignore",
+                content,
+            )
+            content, jenkins_source_checks = re.subn(
+                r"(?m)^[ \t]*test -d source[ \t]*\r?\n",
+                "",
+                content,
+            )
+            if jenkins_dockerfile_checks != 1 or jenkins_source_checks != 1:
+                raise PreviewError(
+                    "Generated Jenkinsfile does not match the expected source-snapshot preflight checks."
+                )
+        elif relative == "scripts/validate.sh":
+            content, validate_dockerfile_checks = re.subn(
+                r"(?m)^test -f source/Dockerfile$",
+                "test -f .dockerignore",
+                content,
+            )
+            if validate_dockerfile_checks != 1:
+                raise PreviewError(
+                    "Generated validation script does not match the expected source-snapshot check."
+                )
         elif relative == "DEPLOYMENT-README.md":
             content = content.replace(
                 "- `source/`: separate source snapshot used as the Docker build context.\n"
