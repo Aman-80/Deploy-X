@@ -19,6 +19,10 @@ class ApplyBundleTests(unittest.TestCase):
         self.bundle = base / "bundle"
         self.repository.mkdir()
         (self.repository / ".git").mkdir()
+        (self.repository / ".gitignore").write_text(
+            ".venv\n__pycache__/\n.DS_Store\n*.sqlite3",
+            encoding="utf-8",
+        )
         (self.bundle / "scripts").mkdir(parents=True)
         (self.bundle / "source").mkdir()
 
@@ -28,6 +32,10 @@ class ApplyBundleTests(unittest.TestCase):
         )
         (self.bundle / ".dockerignore").write_text(
             ".git\n.env\n.env.*\n",
+            encoding="utf-8",
+        )
+        (self.bundle / ".gitignore").write_text(
+            ".env\n.env.*\n!.env.example\n*.log\n.deployx-backup/\n",
             encoding="utf-8",
         )
         (self.bundle / "docker-compose.yml").write_text(
@@ -79,6 +87,44 @@ class ApplyBundleTests(unittest.TestCase):
         self.assertNotIn("- `source/`:", readme_preview["content_preview"])
         self.assertFalse((self.repository / "Dockerfile").exists())
         self.assertFalse((self.repository / "source").exists())
+
+    def test_gitignore_preview_merges_rules_and_preserves_existing_file(self):
+        preview = create_preview("demo-repo", self.repository, self.bundle)
+        entry = next(item for item in preview["files"] if item["path"] == ".gitignore")
+
+        self.assertEqual(entry["status"], "merge")
+        for rule in (".venv", "__pycache__/", ".DS_Store", "*.sqlite3",
+                     ".env", ".env.*", "!.env.example", "*.log", ".deployx-backup/"):
+            self.assertIn(rule, entry["content_preview"])
+        self.assertIn("\\ No newline at end of existing file", entry["diff"])
+        self.assertNotIn("*.sqlite3+!", entry["diff"])
+        self.assertEqual(
+            (self.repository / ".gitignore").read_text(encoding="utf-8"),
+            ".venv\n__pycache__/\n.DS_Store\n*.sqlite3",
+        )
+
+        applied = apply_preview(
+            "demo-repo",
+            preview["preview_id"],
+            [".gitignore"],
+        )
+        self.assertEqual(applied["status"], "success")
+        self.assertIn(".gitignore", applied["applied_files"])
+        final_text = (self.repository / ".gitignore").read_text(encoding="utf-8")
+        for rule in (".venv", "__pycache__/", ".DS_Store", "*.sqlite3",
+                     ".env", ".env.*", "!.env.example", "*.log", ".deployx-backup/"):
+            self.assertIn(rule, final_text)
+
+        backup = (
+            self.repository
+            / ".deployx-backup"
+            / preview["preview_id"]
+            / ".gitignore"
+        )
+        self.assertEqual(
+            backup.read_text(encoding="utf-8"),
+            ".venv\n__pycache__/\n.DS_Store\n*.sqlite3",
+        )
 
     def test_existing_file_requires_explicit_overwrite_and_is_backed_up(self):
         existing_compose = self.repository / "docker-compose.yml"
