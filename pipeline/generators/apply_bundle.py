@@ -161,6 +161,8 @@ def create_preview(
             raise PreviewError(f"Refusing to inspect symbolic link: {safe_relative}", 409)
 
         proposed_bytes = proposed.encode("utf-8")
+        if target.exists() and not target.is_file():
+            raise PreviewError(f"Target path is not a regular file: {safe_relative}", 409)
         before_bytes = target.read_bytes() if target.is_file() else None
         if before_bytes is not None:
             try:
@@ -243,6 +245,7 @@ def apply_preview(
     preview_id: str,
     approved_files: list[str],
     overwrite_files: list[str] | None = None,
+    project_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Apply only selected files after explicit approval, with backups and stale checks."""
     if not isinstance(repository, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", repository):
@@ -277,6 +280,21 @@ def apply_preview(
         if unknown:
             raise PreviewError("Selected files were not part of this preview: " + ", ".join(sorted(unknown)))
         root = Path(snapshot["root"])
+        if project_path is not None:
+            supplied_root = Path(project_path)
+            if supplied_root.is_symlink() or not supplied_root.is_dir():
+                raise PreviewError("Repository checkout is missing or unsafe.", 409)
+            if supplied_root.resolve() != root:
+                raise PreviewError("Repository checkout changed after preview.", 409)
+
+        backup_parent = root / ".deployx-backup"
+        if backup_parent.is_symlink() or (backup_parent.exists() and not backup_parent.is_dir()):
+            raise PreviewError("Backup directory is not a safe directory.", 409)
+        backup_root = backup_parent / preview_id
+        if backup_root.exists() or backup_root.is_symlink():
+            raise PreviewError("Backup destination already exists; create a new preview.", 409)
+        if snapshot.get("applying"):
+            raise PreviewError("This preview is already being applied.", 409)
 
         planned: list[tuple[str, Path, bytes, bytes | None, bool]] = []
         for relative in selected:
@@ -310,13 +328,7 @@ def apply_preview(
                 current_bytes,
                 status == "conflict",
             ))
-
-    backup_parent = root / ".deployx-backup"
-    if backup_parent.is_symlink() or (backup_parent.exists() and not backup_parent.is_dir()):
-        raise PreviewError("Backup directory is not a safe directory.", 409)
-    backup_root = backup_parent / preview_id
-    if backup_root.exists() or backup_root.is_symlink():
-        raise PreviewError("Backup destination already exists; create a new preview.", 409)
+        snapshot["applying"] = True
 
     backups: list[str] = []
     written: list[tuple[Path, bytes | None]] = []
@@ -359,6 +371,9 @@ def apply_preview(
                 pass
         if backup_root.exists():
             shutil.rmtree(backup_root, ignore_errors=True)
+        with _PREVIEWS_LOCK:
+            if preview_id in _PREVIEWS:
+                _PREVIEWS[preview_id]["applying"] = False
         raise
 
     with _PREVIEWS_LOCK:
