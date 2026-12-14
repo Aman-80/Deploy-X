@@ -9,7 +9,12 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from generators.apply_bundle import PreviewError, apply_preview, create_preview
+from generators.apply_bundle import (
+    PreviewError,
+    apply_preview,
+    create_preview,
+    invalidate_previews,
+)
 
 
 WORKSPACE = "/workspace"
@@ -1404,6 +1409,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
 
             output_path = os.path.join(generated_root, repo_name)
             archived_path = None
+            invalidate_previews(repo_name)
 
             # Preserve older generated bundles instead of making regeneration
             # impossible or deleting user data. The latest bundle always lives
