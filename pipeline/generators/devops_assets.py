@@ -183,11 +183,11 @@ if docker compose config --services | grep -qx nginx; then
 fi
 PUBLISHED_PORT="$(docker compose port "$SERVICE" 80 2>/dev/null | tail -n 1 || true)"
 if [[ -n "$PUBLISHED_PORT" ]]; then
-    PORT="${PUBLISHED_PORT##*:}"
+    PORT="${{PUBLISHED_PORT##*:}}"
 else
-    PORT="${DEPLOYX_HOST_PORT:-{host_port}}"
+    PORT="${{DEPLOYX_HOST_PORT:-{host_port}}}"
 fi
-HEALTH_PATH="${DEPLOYX_HEALTHCHECK_PATH:-/}"
+HEALTH_PATH="${{DEPLOYX_HEALTHCHECK_PATH:-/}}"
 
 case "$PORT" in
     ""|*[!0-9]*) echo "DEPLOYX_HOST_PORT must be numeric." >&2; exit 1 ;;
