@@ -152,6 +152,18 @@ docker compose build app
 echo "Application image build completed."
 '''
 
+    test = r'''#!/usr/bin/env bash
+set -Eeuo pipefail
+
+if [[ -z "${DEPLOYX_TEST_COMMAND:-}" ]]; then
+    echo "No DEPLOYX_TEST_COMMAND configured; project-specific tests skipped."
+    exit 0
+fi
+
+echo "Running the configured project test command."
+bash -lc "$DEPLOYX_TEST_COMMAND"
+'''
+
     deploy = f'''#!/usr/bin/env bash
 set -Eeuo pipefail
 
@@ -278,6 +290,7 @@ rollback:
 
     return {
         "scripts/validate.sh": validate,
+        "scripts/test.sh": test,
         "scripts/build.sh": build,
         "scripts/deploy.sh": deploy,
         "scripts/healthcheck.sh": healthcheck,
@@ -317,6 +330,7 @@ def write_support_files(
         ".gitignore",
         "Makefile",
         "scripts/validate.sh",
+        "scripts/test.sh",
         "scripts/build.sh",
         "scripts/deploy.sh",
         "scripts/healthcheck.sh",
