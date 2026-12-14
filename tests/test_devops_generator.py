@@ -123,6 +123,11 @@ class DevOpsAssetTests(unittest.TestCase):
 
             self.assertEqual(result["status"], "success")
             self.assertTrue(expected.issubset(set(result["generated_files"])))
+            dockerignore = (bundle / ".dockerignore").read_text(encoding="utf-8")
+            self.assertIn(".deployx-backup", dockerignore)
+            self.assertIn("docker-compose.yml", dockerignore)
+            self.assertIn("DEPLOYMENT-README.md", dockerignore)
+            self.assertIn("scripts/deploy.sh", dockerignore)
             compose = (bundle / "docker-compose.yml").read_text(encoding="utf-8")
             self.assertIn(
                 'image: "${DEPLOYX_IMAGE:-deployx/demo-site:generated}"',
