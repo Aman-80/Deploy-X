@@ -26,6 +26,10 @@ class ApplyBundleTests(unittest.TestCase):
             "FROM nginx:alpine\nCOPY . /usr/share/nginx/html\n",
             encoding="utf-8",
         )
+        (self.bundle / ".dockerignore").write_text(
+            ".git\n.env\n.env.*\n",
+            encoding="utf-8",
+        )
         (self.bundle / "docker-compose.yml").write_text(
             "services:\n"
             "  app:\n"
@@ -55,7 +59,7 @@ class ApplyBundleTests(unittest.TestCase):
         preview = create_preview("demo-repo", self.repository, self.bundle)
 
         self.assertEqual(preview["status"], "success")
-        self.assertEqual(preview["summary"]["create"], 4)
+        self.assertEqual(preview["summary"]["create"], 5)
         compose_preview = next(
             item for item in preview["files"]
             if item["path"] == "docker-compose.yml"
