@@ -848,6 +848,7 @@ runPipelineButton.addEventListener("click", async () => {
             " · Validation: " + testData.checked_count + " files" +
             " · Configs: " + (configData.generated_files || []).length +
             " files · Image: " + imageData.image +
+            " · Version: " + (imageData.version || "legacy") +
             " · Deployment Run #" + deployData.deployment_run_id +
             " · Port: " + deployData.host_port;
 
@@ -2206,7 +2207,11 @@ async function navRenderContainers() {
                     (history.versions || []).forEach(item => {
                         const isCurrent =
                             item.is_current ||
-                            item.version === deployment.version;
+                            item.version === deployment.version ||
+                            (
+                                Boolean(item.image_id) &&
+                                item.image_id === deployment.image_id
+                            );
                         const versionCard = navCard(
                             (item.version || "Unknown version") +
                                 (item.legacy ? " · LEGACY" : "") +
