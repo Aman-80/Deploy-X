@@ -193,7 +193,7 @@ def create_preview(
         content_preview = proposed
         content_truncated = len(content_preview) > 20_000
         if content_truncated:
-            content_preview = content_preview[:20_000] + "\\n... file preview truncated at 20 KB ...\\n"
+            content_preview = content_preview[:20_000] + "\n... file preview truncated at 20 KB ...\n"
         file_entries.append({
             "path": safe_relative,
             "status": status,
@@ -314,6 +314,8 @@ def apply_preview(
             if target.is_symlink():
                 raise PreviewError(f"Refusing to replace symbolic link: {relative}", 409)
 
+            if target.exists() and not target.is_file():
+                raise PreviewError(f"Target path is not a regular file: {relative}", 409)
             current_bytes = target.read_bytes() if target.is_file() else None
             current_hash = _sha256(current_bytes) if current_bytes is not None else None
             if current_hash != before_hash:
