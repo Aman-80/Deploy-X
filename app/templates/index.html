@@ -2000,6 +2000,18 @@ async function navRenderContainers() {
     try {
         const response = await navRequest("/api/deployments");
         const deployments = response.deployments || [];
+        const repositoryIdBySlug = new Map();
+        try {
+            const connectedRepositories = await navRequest("/api/repositories");
+            connectedRepositories.forEach(repository => {
+                const slug = (repository.url.split("/").pop() || repository.name)
+                    .replace(/\.git$/i, "")
+                    .toLowerCase();
+                repositoryIdBySlug.set(slug, repository.id);
+            });
+        } catch {
+            // Existing managed deployments remain viewable even if repository metadata is unavailable.
+        }
         const running = deployments.filter(item => item.state === "running").length;
         const stopped = deployments.length - running;
         const healthy = deployments.filter(item => item.health === "healthy").length;
@@ -2085,6 +2097,14 @@ async function navRenderContainers() {
                 "margin-top:8px;color:#91a0b7;font-size:12px;overflow-wrap:anywhere;";
             card.appendChild(image);
 
+            const version = navElement(
+                "p",
+                "Image version: " + (deployment.version || "legacy")
+            );
+            version.style.cssText =
+                "margin-top:6px;color:#91a0b7;font-size:12px;overflow-wrap:anywhere;";
+            card.appendChild(version);
+
             const startedAt = deployment.started_at &&
                 deployment.started_at !== "0001-01-01T00:00:00Z"
                 ? new Date(deployment.started_at).toLocaleString()
@@ -2132,6 +2152,126 @@ async function navRenderContainers() {
                 resourceRow.appendChild(metric);
             });
             card.appendChild(resourceRow);
+
+            const repositoryId = repositoryIdBySlug.get(
+                String(deployment.repository || "").toLowerCase()
+            );
+            const versionHistory = document.createElement("details");
+            versionHistory.style.marginTop = "12px";
+            const versionSummary = navElement("summary", "Deployment Versions & Rollback");
+            versionSummary.style.cssText = "cursor:pointer;color:#93c5fd;font-size:13px;";
+            const versionList = navElement("div", "");
+            versionList.style.marginTop = "10px";
+            versionHistory.append(versionSummary, versionList);
+
+            const loadVersionHistory = async () => {
+                versionSummary.textContent = "Loading deployment versions...";
+                versionList.replaceChildren();
+                if (!repositoryId) {
+                    versionList.appendChild(navElement(
+                        "p",
+                        "This deployment is not linked to a currently connected repository."
+                    ));
+                    versionSummary.textContent = "Deployment Versions & Rollback";
+                    return;
+                }
+
+                try {
+                    const history = await navRequest(
+                        "/api/repositories/" + repositoryId + "/versions"
+                    );
+                    if (!history.versions || !history.versions.length) {
+                        versionList.appendChild(navElement(
+                            "p",
+                            "No immutable image versions yet. Build a Docker image once to start version history. The current pre-versioning image will be preserved as a legacy version during that first build."
+                        ));
+                    }
+
+                    (history.versions || []).forEach(item => {
+                        const isCurrent =
+                            item.is_current ||
+                            item.version === deployment.version;
+                        const versionCard = navCard(
+                            (item.version || "Unknown version") +
+                                (item.legacy ? " · LEGACY" : "") +
+                                (isCurrent ? " · CURRENT" : ""),
+                            "Image: " + item.image +
+                            " · Build run #" + item.run_id +
+                            " · Image ID: " + String(item.image_id || "").slice(0, 24)
+                        );
+                        versionCard.style.marginTop = "8px";
+
+                        if (isCurrent) {
+                            const currentLabel = navElement("p", "Currently deployed version");
+                            currentLabel.style.cssText =
+                                "margin-top:8px;color:#4ade80;font-size:12px;";
+                            versionCard.appendChild(currentLabel);
+                        } else {
+                            const rollbackButton = navButton(
+                                "Rollback to this version",
+                                async event => {
+                                    const approved = window.confirm(
+                                        "Roll back '" + deployment.repository +
+                                        "' to image version " + item.version +
+                                        "? The current application will be replaced only after the selected image becomes healthy."
+                                    );
+                                    if (!approved) return;
+
+                                    event.currentTarget.disabled = true;
+                                    event.currentTarget.textContent = "Rolling back...";
+                                    try {
+                                        const rollback = await navRequest(
+                                            "/api/repositories/" + repositoryId + "/rollback",
+                                            {
+                                                method: "POST",
+                                                headers: { "Content-Type": "application/json" },
+                                                body: JSON.stringify({ image: item.image })
+                                            }
+                                        );
+                                        await navRenderContainers();
+                                        const notice = navElement(
+                                            "div",
+                                            "Rollback successful · " + rollback.rolled_back_to +
+                                            " · " + rollback.deployment_url
+                                        );
+                                        notice.style.cssText =
+                                            "padding:12px;margin-bottom:12px;color:#4ade80;" +
+                                            "border:1px solid #263650;border-radius:8px;";
+                                        navPanel.insertBefore(notice, navPanel.children[2] || null);
+                                    } catch (error) {
+                                        versionList.appendChild(navElement(
+                                            "p",
+                                            "Rollback failed: " + error.message
+                                        ));
+                                        event.currentTarget.disabled = false;
+                                        event.currentTarget.textContent = "Rollback to this version";
+                                    }
+                                }
+                            );
+                            rollbackButton.style.marginTop = "10px";
+                            versionCard.appendChild(rollbackButton);
+                        }
+
+                        versionList.appendChild(versionCard);
+                    });
+
+                    versionSummary.textContent =
+                        "Deployment Versions & Rollback (" + history.count + ")";
+                } catch (error) {
+                    versionList.appendChild(navElement(
+                        "p",
+                        "Could not load image versions: " + error.message
+                    ));
+                    versionSummary.textContent = "Deployment Versions & Rollback · retry";
+                }
+            };
+
+            versionHistory.addEventListener("toggle", async () => {
+                if (versionHistory.open && versionHistory.dataset.loaded !== "true") {
+                    await loadVersionHistory();
+                    versionHistory.dataset.loaded = "true";
+                }
+            });
 
             const actions = navElement("div", "");
             actions.style.cssText =
@@ -2282,7 +2422,7 @@ async function navRenderContainers() {
             }, true);
             actions.append(logsButton, refreshLogsButton);
 
-            card.append(actions, result, logsDetails);
+            card.append(actions, result, logsDetails, versionHistory);
             deploymentSection.appendChild(card);
         });
 
