@@ -957,7 +957,14 @@ def list_repository_image_versions(repository_id):
         if not isinstance(build_data, dict):
             continue
 
-        entries = []
+        entries = [{
+            "image": build_data.get("versioned_image"),
+            "version": build_data.get("version"),
+            "image_id": build_data.get("image_id"),
+            "legacy": False,
+            "source": "image_build",
+        }]
+
         previous = build_data.get("previous_image")
         if isinstance(previous, dict):
             entries.append({
@@ -967,14 +974,6 @@ def list_repository_image_versions(repository_id):
                 "legacy": bool(previous.get("legacy")),
                 "source": "preserved_previous_image",
             })
-
-        entries.append({
-            "image": build_data.get("versioned_image"),
-            "version": build_data.get("version"),
-            "image_id": build_data.get("image_id"),
-            "legacy": False,
-            "source": "image_build",
-        })
 
         for entry in entries:
             image = entry.get("image")
