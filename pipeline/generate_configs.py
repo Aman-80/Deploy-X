@@ -546,8 +546,8 @@ def _generate_compose(
     image_name: str = "application",
     environment_variables: dict[str, str] | None = None,
 ) -> str:
-    published_port = f'"${{{DEPLOYX_HOST_PORT:-{host_port}}}:80"'
-    image_reference = f'"${{{DEPLOYX_IMAGE:-deployx/{image_name}:generated}}"'
+    published_port = f'"${{DEPLOYX_HOST_PORT:-{host_port}}}:80"'
+    image_reference = f'"${{DEPLOYX_IMAGE:-deployx/{image_name}:generated}}"'
     environment_block = compose_environment_block(environment_variables or {})
     storage_directories = storage_directories or []
     storage_mount_lines = "".join(
@@ -601,6 +601,8 @@ def _generate_compose(
         condition: service_healthy
     restart: unless-stopped
 {top_level_volumes}
+'''
+
 def _generate_jenkinsfile(host_port: int) -> str:
     # Use a plain string (not an f-string) so Groovy braces remain untouched.
     pipeline = r'''pipeline {
