@@ -97,6 +97,7 @@ class ApplyBundleTests(unittest.TestCase):
                      ".env", ".env.*", "!.env.example", "*.log", ".deployx-backup/"):
             self.assertIn(rule, entry["content_preview"])
         self.assertIn("\\ No newline at end of existing file", entry["diff"])
+        self.assertNotIn("\\ No newline at end of generated file", entry["diff"])
         self.assertNotIn("*.sqlite3+!", entry["diff"])
         self.assertEqual(
             (self.repository / ".gitignore").read_text(encoding="utf-8"),
