@@ -29,6 +29,10 @@ class WorkerPreviewApiTests(unittest.TestCase):
 
         self.repository.mkdir(parents=True)
         (self.repository / ".git").mkdir()
+        (self.repository / ".gitignore").write_text(
+            ".venv\n__pycache__/\n.DS_Store\n*.sqlite3",
+            encoding="utf-8",
+        )
         (self.bundle / "source").mkdir(parents=True)
         (self.bundle / "Dockerfile").write_text(
             "FROM python:3.12-slim\n",
@@ -36,6 +40,10 @@ class WorkerPreviewApiTests(unittest.TestCase):
         )
         (self.bundle / ".dockerignore").write_text(
             ".git\n.env\n.env.*\n",
+            encoding="utf-8",
+        )
+        (self.bundle / ".gitignore").write_text(
+            ".env\n.env.*\n!.env.example\n*.log\n.deployx-backup/\n",
             encoding="utf-8",
         )
         (self.bundle / "docker-compose.yml").write_text(
@@ -88,6 +96,7 @@ class WorkerPreviewApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(preview["status"], "success")
         self.assertEqual(preview["summary"]["create"], 4)
+        self.assertEqual(preview["summary"]["merge"], 1)
         self.assertTrue(preview["preview_id"])
 
         status, applied = self.post_json(
@@ -99,6 +108,7 @@ class WorkerPreviewApiTests(unittest.TestCase):
                     "Dockerfile",
                     "docker-compose.yml",
                     "DEPLOYMENT-README.md",
+                    ".gitignore",
                 ],
                 "overwrite_files": [],
             },
@@ -112,6 +122,17 @@ class WorkerPreviewApiTests(unittest.TestCase):
             (self.repository / "docker-compose.yml").read_text(encoding="utf-8"),
         )
         self.assertFalse((self.repository / "source").exists())
+        merged_ignore = (self.repository / ".gitignore").read_text(encoding="utf-8")
+        for rule in (".venv", "__pycache__/", ".DS_Store", "*.sqlite3",
+                     ".env", ".env.*", "!.env.example", "*.log", ".deployx-backup/"):
+            self.assertIn(rule, merged_ignore)
+        ignore_backup = (
+            self.repository
+            / ".deployx-backup"
+            / preview["preview_id"]
+            / ".gitignore"
+        )
+        self.assertTrue(ignore_backup.is_file())
 
     def test_worker_api_requires_explicit_overwrite_approval(self):
         existing = self.repository / "docker-compose.yml"
