@@ -146,6 +146,40 @@ class ApplyBundleTests(unittest.TestCase):
                 ["../outside.txt"],
             )
 
+    def test_alternate_compose_filename_blocks_generated_compose_apply(self):
+        (self.repository / "compose.yaml").write_text(
+            "services:\\n  original: {}\\n",
+            encoding="utf-8",
+        )
+        preview = create_preview("demo-repo", self.repository, self.bundle)
+        compose_entry = next(
+            item for item in preview["files"]
+            if item["path"] == "docker-compose.yml"
+        )
+
+        self.assertEqual(compose_entry["status"], "blocked")
+        self.assertIn("compose.yaml", compose_entry["reason"])
+
+        with self.assertRaisesRegex(PreviewError, "Other Compose file"):
+            apply_preview(
+                "demo-repo",
+                preview["preview_id"],
+                ["Dockerfile", "docker-compose.yml"],
+            )
+        self.assertFalse((self.repository / "Dockerfile").exists())
+
+    def test_new_preview_invalidates_previous_approval_token(self):
+        old_preview = create_preview("demo-repo", self.repository, self.bundle)
+        create_preview("demo-repo", self.repository, self.bundle)
+
+        with self.assertRaisesRegex(PreviewError, "expired or not found"):
+            apply_preview(
+                "demo-repo",
+                old_preview["preview_id"],
+                ["Dockerfile"],
+            )
+        self.assertFalse((self.repository / "Dockerfile").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
