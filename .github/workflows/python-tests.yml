@@ -27,5 +27,19 @@ jobs:
         run: |
           python -m py_compile app/app.py pipeline/*.py pipeline/generators/*.py tests/*.py
 
+      - name: Validate dashboard JavaScript syntax
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          template = Path("app/templates/index.html").read_text(encoding="utf-8")
+          match = re.search(r"<script>(.*?)</script>", template, flags=re.DOTALL)
+          if not match:
+              raise SystemExit("Dashboard inline script was not found.")
+          Path("dashboard-inline.js").write_text(match.group(1), encoding="utf-8")
+          PY
+          node --check dashboard-inline.js
+
       - name: Run unit and worker API tests
         run: python -m unittest discover -s tests -v
