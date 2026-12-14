@@ -342,9 +342,16 @@ def apply_preview(
     try:
         for relative, target, content, previous, is_overwrite, original_mode in planned:
             if is_overwrite and previous is not None:
+                backup_parent = root / ".deployx-backup"
+                if backup_parent.is_symlink() or (backup_parent.exists() and not backup_parent.is_dir()):
+                    raise PreviewError("Backup directory changed during apply.", 409)
+                if target.is_symlink() or not target.is_file() or target.read_bytes() != previous:
+                    raise PreviewError(f"Repository changed during apply; create a new preview for: {relative}", 409)
                 backup_path = backup_root.joinpath(*PurePosixPath(relative).parts)
                 backup_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(target, backup_path)
+                if backup_path.read_bytes() != previous:
+                    raise PreviewError(f"File changed while its backup was being created: {relative}", 409)
                 backup_paths[target] = backup_path
                 backups.append(str(backup_path.relative_to(root)).replace(os.sep, "/"))
 
@@ -352,6 +359,11 @@ def apply_preview(
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.parent.is_symlink() or target.is_symlink():
                 raise PreviewError(f"Target changed to a symbolic link during apply: {relative}", 409)
+            if target.exists() and not target.is_file():
+                raise PreviewError(f"Target path changed during apply: {relative}", 409)
+            current_bytes = target.read_bytes() if target.is_file() else None
+            if current_bytes != previous:
+                raise PreviewError(f"Repository changed during apply; create a new preview for: {relative}", 409)
             fd, temporary_name = tempfile.mkstemp(
                 prefix=".deployx-apply-",
                 dir=str(target.parent),
