@@ -570,6 +570,7 @@ previewButton.addEventListener("click", async () => {
             "Preview " + preview.preview_id +
             " · New: " + preview.summary.create +
             " · Existing conflicts: " + preview.summary.conflict +
+            " · Blocked: " + (preview.summary.blocked || 0) +
             " · Already matching: " + preview.summary.unchanged +
             " · Expires in 30 minutes.";
         summary.style.cssText = "color:#cbd5e1;font-size:13px;margin-bottom:10px;";
@@ -600,16 +601,25 @@ previewButton.addEventListener("click", async () => {
                 "display:flex;gap:8px;align-items:center;margin-top:10px;color:#cbd5e1;font-size:12px;";
             const checkbox = document.createElement("input");
             checkbox.type = "checkbox";
-            checkbox.disabled = file.status === "unchanged";
+            checkbox.disabled = file.status === "unchanged" || file.status === "blocked";
             checkbox.checked = file.status === "create";
             const choiceText = document.createElement("span");
-            choiceText.textContent = file.status === "conflict"
-                ? "Overwrite existing file (a backup will be created)"
-                : file.status === "unchanged"
-                    ? "Already matches the generated file"
-                    : "Include this new file in the approved apply";
+            choiceText.textContent = file.status === "blocked"
+                ? "Blocked — resolve the existing configuration before applying"
+                : file.status === "conflict"
+                    ? "Overwrite existing file (a backup will be created)"
+                    : file.status === "unchanged"
+                        ? "Already matches the generated file"
+                        : "Include this new file in the approved apply";
             choice.append(checkbox, choiceText);
             card.appendChild(choice);
+
+            if (file.reason) {
+                const reason = document.createElement("p");
+                reason.textContent = file.reason;
+                reason.style.cssText = "margin-top:8px;color:#fbbf24;font-size:12px;line-height:1.5;";
+                card.appendChild(reason);
+            }
 
             const content = document.createElement("pre");
             content.textContent = file.status === "conflict"
