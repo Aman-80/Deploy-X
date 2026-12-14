@@ -90,9 +90,11 @@ def _read_generated_files(bundle_root: Path) -> dict[str, str]:
     candidates = sorted(ALLOWED_ROOT_FILES | ALLOWED_SCRIPT_FILES)
     generated: dict[str, str] = {}
     for relative in candidates:
-        source = bundle_root.joinpath(*PurePosixPath(relative).parts)
-        if source.is_symlink():
-            raise PreviewError(f"Generated bundle contains a symbolic link: {relative}", 409)
+        source = bundle_root
+        for part in PurePosixPath(relative).parts:
+            source = source / part
+            if source.is_symlink():
+                raise PreviewError(f"Generated bundle contains a symbolic link: {relative}", 409)
         if not source.is_file():
             continue
         if source.stat().st_size > MAX_FILE_BYTES:
@@ -104,8 +106,8 @@ def _read_generated_files(bundle_root: Path) -> dict[str, str]:
 
         if relative == "docker-compose.yml":
             content, substitutions = re.subn(
-                r"(?m)^(\\s*context:\\s*)\\./source\\s*$",
-                r"\\1.",
+                r"(?m)^(\s*context:\s*)\./source\s*$",
+                r"\1.",
                 content,
             )
             if substitutions != 1:
@@ -135,12 +137,16 @@ def create_preview(
     if not isinstance(repository, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", repository):
         raise PreviewError("Invalid repository name.")
 
-    root = Path(project_path).resolve()
-    bundle = Path(bundle_path)
-    if not root.is_dir() or root.is_symlink():
-        raise PreviewError("Repository checkout is missing or unsafe.", 404)
-    if bundle.is_symlink():
+    root_input = Path(project_path)
+    bundle_input = Path(bundle_path)
+    if root_input.is_symlink():
+        raise PreviewError("Repository checkout is a symbolic link.", 409)
+    if bundle_input.is_symlink():
         raise PreviewError("Generated bundle path is unsafe.", 409)
+    root = root_input.resolve()
+    bundle = bundle_input.resolve()
+    if not root.is_dir():
+        raise PreviewError("Repository checkout is missing or unsafe.", 404)
 
     generated = _read_generated_files(bundle)
     file_entries: list[dict[str, Any]] = []
@@ -171,7 +177,7 @@ def create_preview(
                 n=3,
             ))
             if len(diff) > 20_000:
-                diff = diff[:20_000] + "\\n... diff truncated at 20 KB ...\\n"
+                diff = diff[:20_000] + "\n... diff truncated at 20 KB ...\n"
         else:
             before_hash = None
             status = "create"
@@ -299,7 +305,10 @@ def apply_preview(
                 status == "conflict",
             ))
 
-    backup_root = root / ".deployx-backup" / preview_id
+    backup_parent = root / ".deployx-backup"
+    if backup_parent.is_symlink() or (backup_parent.exists() and not backup_parent.is_dir()):
+        raise PreviewError("Backup directory is not a safe directory.", 409)
+    backup_root = backup_parent / preview_id
     if backup_root.exists() or backup_root.is_symlink():
         raise PreviewError("Backup destination already exists; create a new preview.", 409)
 
