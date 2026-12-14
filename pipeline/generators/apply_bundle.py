@@ -188,10 +188,16 @@ def create_preview(
             "before_hash": before_hash,
             "status": status,
         }
+        content_preview = proposed
+        content_truncated = len(content_preview) > 20_000
+        if content_truncated:
+            content_preview = content_preview[:20_000] + "\\n... file preview truncated at 20 KB ...\\n"
         file_entries.append({
             "path": safe_relative,
             "status": status,
             "diff": diff,
+            "content_preview": content_preview,
+            "content_truncated": content_truncated,
             "bytes": len(proposed_bytes),
             "recommended": status == "create",
         })
