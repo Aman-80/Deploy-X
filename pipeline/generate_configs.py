@@ -1048,10 +1048,12 @@ def generate_configs(
 
     # The generated Dockerfile is placed in the bundle and build context only.
     (output / "Dockerfile").write_text(dockerfile, encoding="utf-8")
+    (output / ".dockerignore").write_text(build_dockerignore(), encoding="utf-8")
     (source_dir / "Dockerfile").write_text(dockerfile, encoding="utf-8")
 
     generated_files = [
         "Dockerfile",
+        ".dockerignore",
         "docker-compose.yml",
         "Jenkinsfile",
         "DEPLOYMENT-README.md",
