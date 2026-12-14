@@ -9,6 +9,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+from generators.apply_bundle import PreviewError, apply_preview, create_preview
+
 
 WORKSPACE = "/workspace"
 ARTIFACT_DIR = "/artifacts"
@@ -119,6 +121,14 @@ class WorkerHandler(BaseHTTPRequestHandler):
 
         if route == "/deploy-image":
             self.handle_deploy_image()
+            return
+
+        if route == "/preview-configs":
+            self.handle_preview_configs()
+            return
+
+        if route == "/apply-configs":
+            self.handle_apply_configs()
             return
 
         if route == "/generate-configs":
@@ -1266,6 +1276,88 @@ class WorkerHandler(BaseHTTPRequestHandler):
         except Exception:
             send_json(self, 500, {"error": "Docker image deployment failed."})
 
+
+    def handle_preview_configs(self):
+        try:
+            data = self.read_json_body()
+            repo_name = data.get("repository", "")
+            project_path = self.get_repository_path(repo_name)
+
+            if project_path is None:
+                send_json(self, 404, {
+                    "error": "Valid Git repository not found."
+                })
+                return
+
+            artifact_root = os.path.realpath(ARTIFACT_DIR)
+            generated_root = os.path.join(artifact_root, "generated-configs")
+            bundle_path = os.path.join(generated_root, repo_name)
+
+            if (
+                not os.path.isdir(artifact_root)
+                or os.path.islink(ARTIFACT_DIR)
+                or os.path.islink(generated_root)
+                or not os.path.isdir(generated_root)
+            ):
+                send_json(self, 404, {
+                    "error": "Generated configuration storage is unavailable."
+                })
+                return
+
+            try:
+                safe_bundle = os.path.commonpath(
+                    [generated_root, os.path.realpath(bundle_path)]
+                ) == generated_root
+            except ValueError:
+                safe_bundle = False
+
+            if not safe_bundle or os.path.islink(bundle_path):
+                send_json(self, 409, {
+                    "error": "Generated configuration path is unsafe."
+                })
+                return
+
+            result = create_preview(
+                repo_name,
+                project_path,
+                bundle_path,
+            )
+            send_json(self, 200, result)
+
+        except PreviewError as error:
+            send_json(self, error.status_code, {"error": str(error)})
+        except (ValueError, UnicodeDecodeError, TypeError):
+            send_json(self, 400, {"error": "Invalid preview request."})
+        except Exception:
+            send_json(self, 500, {"error": "Configuration preview failed."})
+
+    def handle_apply_configs(self):
+        try:
+            data = self.read_json_body()
+            repo_name = data.get("repository", "")
+            project_path = self.get_repository_path(repo_name)
+
+            if project_path is None:
+                send_json(self, 404, {
+                    "error": "Valid Git repository not found."
+                })
+                return
+
+            result = apply_preview(
+                repository=repo_name,
+                preview_id=data.get("preview_id"),
+                approved_files=data.get("approved_files"),
+                overwrite_files=data.get("overwrite_files", []),
+                project_path=project_path,
+            )
+            send_json(self, 200, result)
+
+        except PreviewError as error:
+            send_json(self, error.status_code, {"error": str(error)})
+        except (ValueError, UnicodeDecodeError, TypeError):
+            send_json(self, 400, {"error": "Invalid apply request."})
+        except Exception:
+            send_json(self, 500, {"error": "Configuration apply failed."})
 
     def handle_generate_configs(self):
         try:
