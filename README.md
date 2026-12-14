@@ -20,7 +20,16 @@ Generate DevOps Bundle
 (Dockerfile, Compose, Nginx, Jenkinsfile, scripts, env template)
        |
        v
-Review & Validate Configuration
+Preview Files & Compare Existing Content
+       |
+       v
+Explicit Per-File Approval
+       |
+       v
+Apply Selected Files (Back Up Overwrites)
+       |
+       v
+Validate Configuration
        |
        v
 Build Docker Image
@@ -44,6 +53,8 @@ Logs, Version History & Rollback
 - Detect supported project types, frameworks and application characteristics.
 - Select a deployment strategy for supported web applications and static sites.
 - Generate a reviewable deployment bundle outside the original source checkout.
+- Preview generated files, compare existing files with unified diffs, and classify files as new, unchanged or conflicting.
+- Apply only explicitly selected generated files to the checkout; conflicting files require separate overwrite approval and are backed up under `.deployx-backup/`.
 - Generate versioned Docker images and deploy them using an isolated Docker-in-Docker builder.
 - Maintain a Deployment Manager with application status, health, published ports, logs and Start / Stop / Restart controls.
 - Preserve immutable image versions and support operator-triggered rollback after a health check.
@@ -56,6 +67,7 @@ For supported projects, the generator produces a set of deployment files tailore
 | File | Purpose |
 |---|---|
 | `Dockerfile` | Build the application image |
+| `.dockerignore` | Exclude secrets, caches and local files from repository-root Docker build contexts |
 | `docker-compose.yml` | Run the application and Nginx services |
 | `nginx.conf` | Serve a static site or reverse-proxy traffic to the app |
 | `Jenkinsfile` | Jenkins pipeline with validation, build/deploy approvals and health verification |
@@ -73,7 +85,7 @@ For supported projects, the generator produces a set of deployment files tailore
 
 The generator currently has templates for **Flask, FastAPI, Express, React/Vite and static websites**. Unsupported or ambiguous projects require manual review rather than receiving a guessed deployment template.
 
-Generated configurations are written into a separate artifact bundle. They do not silently overwrite the original repository. The planned review/preview and apply-to-repository workflow is still in progress.
+Generated configurations are written into a separate artifact bundle first. The dashboard can preview their contents and show unified diffs against existing files. Applying is a separate, explicit action: new files must be selected, conflicting files require a separate overwrite selection, and overwritten content is backed up before replacement. The generated source snapshot is not copied into the checkout; the applied Compose file is adjusted to build from the repository root.
 
 ## Deployment modes
 
@@ -231,7 +243,9 @@ DeployX/
 
 ## Security and operational notes
 
-- Configuration generation reads source files; it does not import or execute the application.
+- Configuration generation and preview read source files; they do not import or execute the application.
+- Applying is limited to an allowlist of generated root configuration files and support scripts. The generated source snapshot is never applied.
+- Existing files are not overwritten by default. Explicit overwrite approvals create backups under `.deployx-backup/<preview-id>/`; stale previews are rejected if target files change before apply.
 - Real `.env` files, private keys and credential files are excluded from the generated source snapshot.
 - The generated `.env.example` uses placeholders. Replace them with valid values and keep real secrets in a protected environment or CI/CD credential store.
 - Docker builds and Jenkins stages can execute project-controlled build scripts and dependency installation. Review repository code and approve build/deployment actions deliberately.
@@ -240,8 +254,8 @@ DeployX/
 
 ## Roadmap
 
-- Preview generated files and show conflicts with existing repository files.
-- Apply approved generated files to the checked-out repository while preserving backups.
+- Restore applied configuration backups from the dashboard.
+- Add repository-level policy profiles and customizable per-file apply rules.
 - Improve framework detection, build/test selection and generated CI/CD stages.
 - Stable Nginx routing for multiple applications and domains.
 - Kubernetes manifests, Helm charts and cluster deployment.
