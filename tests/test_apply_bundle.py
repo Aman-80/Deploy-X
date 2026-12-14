@@ -30,6 +30,34 @@ class ApplyBundleTests(unittest.TestCase):
             "FROM nginx:alpine\nCOPY . /usr/share/nginx/html\n",
             encoding="utf-8",
         )
+        (self.bundle / "Jenkinsfile").write_text(
+            "pipeline {\n"
+            "  stages {\n"
+            "    stage('Preflight') {\n"
+            "      steps {\n"
+            "        sh '''\n"
+            "          test -f Dockerfile\n"
+            "          test -f docker-compose.yml\n"
+            "          test -f source/Dockerfile\n"
+            "          test -f nginx.conf\n"
+            "          test -d source\n"
+            "        '''\n"
+            "      }\n"
+            "    }\n"
+            "  }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (self.bundle / "scripts" / "validate.sh").write_text(
+            "#!/usr/bin/env bash\n"
+            "set -eu\n"
+            "test -f docker-compose.yml\n"
+            "test -f Dockerfile\n"
+            "test -f nginx.conf\n"
+            "test -f source/Dockerfile\n"
+            "docker compose config -q\n",
+            encoding="utf-8",
+        )
         (self.bundle / ".dockerignore").write_text(
             ".git\n.env\n.env.*\n",
             encoding="utf-8",
@@ -69,7 +97,7 @@ class ApplyBundleTests(unittest.TestCase):
         preview = create_preview("demo-repo", self.repository, self.bundle)
 
         self.assertEqual(preview["status"], "success")
-        self.assertEqual(preview["summary"]["create"], 5)
+        self.assertEqual(preview["summary"]["create"], 7)
         compose_preview = next(
             item for item in preview["files"]
             if item["path"] == "docker-compose.yml"
@@ -87,6 +115,35 @@ class ApplyBundleTests(unittest.TestCase):
         self.assertNotIn("- `source/`:", readme_preview["content_preview"])
         self.assertFalse((self.repository / "Dockerfile").exists())
         self.assertFalse((self.repository / "source").exists())
+
+    def test_apply_adapts_jenkins_and_validation_preflight_to_repository_root(self):
+        preview = create_preview("demo-repo", self.repository, self.bundle)
+        jenkins = next(item for item in preview["files"] if item["path"] == "Jenkinsfile")
+        validation = next(
+            item for item in preview["files"]
+            if item["path"] == "scripts/validate.sh"
+        )
+
+        for content in (jenkins["content_preview"], validation["content_preview"]):
+            self.assertIn("test -f .dockerignore", content)
+            self.assertNotIn("source/Dockerfile", content)
+            self.assertNotIn("test -d source", content)
+
+        applied = apply_preview(
+            "demo-repo",
+            preview["preview_id"],
+            ["Jenkinsfile", "scripts/validate.sh"],
+        )
+        self.assertEqual(applied["status"], "success")
+
+        applied_jenkins = (self.repository / "Jenkinsfile").read_text(encoding="utf-8")
+        applied_validation = (
+            self.repository / "scripts" / "validate.sh"
+        ).read_text(encoding="utf-8")
+        for content in (applied_jenkins, applied_validation):
+            self.assertIn("test -f .dockerignore", content)
+            self.assertNotIn("source/Dockerfile", content)
+            self.assertNotIn("test -d source", content)
 
     def test_gitignore_preview_merges_rules_and_preserves_existing_file(self):
         preview = create_preview("demo-repo", self.repository, self.bundle)
