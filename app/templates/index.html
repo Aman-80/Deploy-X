@@ -1814,7 +1814,23 @@ async function navRenderCommands() {
             {
                 title: "Build Docker image",
                 command: api("build-image"),
-                result: "Builds a safe source snapshot with the isolated Docker-in-Docker builder."
+                result: "Builds a safe source snapshot, creates an immutable version tag and updates latest while preserving the previous image for rollback."
+            },
+            {
+                title: "List immutable image versions",
+                command: 'Invoke-RestMethod -Method Get -Uri "' + base + '/versions" | Select-Object -ExpandProperty versions | Format-Table version,image,run_id,legacy',
+                result: "Lists successful versioned image builds and any preserved legacy image."
+            },
+            {
+                title: "Rollback to a selected image version",
+                command: [
+                    '$versions = Invoke-RestMethod -Method Get -Uri "' + base + '/versions"',
+                    '$versions.versions | Format-Table version,image,run_id,legacy',
+                    '$target = Read-Host "Paste the exact image tag to roll back to"',
+                    '$rollback = Invoke-RestMethod -Method Post -Uri "' + base + '/rollback" -ContentType "application/json" -Body (@{ image = $target } | ConvertTo-Json)',
+                    '$rollback | Format-List'
+                ].join("\n"),
+                result: "Deploys only an immutable image tag already recorded by a successful build. The new container must pass health checks before the current managed container is replaced."
             },
             {
                 title: "Deploy latest Docker image",
