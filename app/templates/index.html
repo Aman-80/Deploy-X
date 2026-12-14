@@ -513,6 +513,7 @@ configButton.addEventListener("click", async () => {
         configResult.textContent =
             "Generated " + (data.generated_files || []).length +
             " files. Bundle: " + data.output_directory + warningText;
+        previewButton.hidden = false;
 
         if (typeof loadPipelineStats === "function") {
             loadPipelineStats();
@@ -526,6 +527,184 @@ configButton.addEventListener("click", async () => {
     } finally {
         configButton.disabled = false;
         configButton.textContent = "Generate Deployment Configs";
+    }
+});
+
+
+const previewButton = document.createElement("button");
+previewButton.type = "button";
+previewButton.textContent = "Preview & Review Generated Files";
+previewButton.hidden = true;
+previewButton.style.cssText =
+    "margin:12px 8px 0 0;padding:8px 14px;background:#475569;color:white;border:0;border-radius:6px;cursor:pointer;";
+
+const previewResult = document.createElement("section");
+previewResult.style.cssText =
+    "margin-top:12px;padding:12px;border:1px solid #263650;border-radius:8px;background:#0b1322;";
+
+let activeConfigPreview = null;
+
+previewButton.addEventListener("click", async () => {
+    previewButton.disabled = true;
+    previewButton.textContent = "Preparing preview...";
+    previewResult.replaceChildren();
+    previewResult.textContent = "Comparing generated files with the checked-out repository...";
+
+    try {
+        const response = await fetch(
+            "/api/repositories/" + repo.id + "/preview-configs",
+            { method: "POST" }
+        );
+        const preview = await response.json();
+        if (!response.ok || preview.status !== "success") {
+            throw new Error(preview.error || "Could not preview generated files.");
+        }
+        activeConfigPreview = preview;
+        previewResult.replaceChildren();
+
+        const summary = document.createElement("p");
+        summary.textContent =
+            "Preview " + preview.preview_id +
+            " · New: " + preview.summary.create +
+            " · Existing conflicts: " + preview.summary.conflict +
+            " · Already matching: " + preview.summary.unchanged +
+            " · Expires in 30 minutes.";
+        summary.style.cssText = "color:#cbd5e1;font-size:13px;margin-bottom:10px;";
+        previewResult.appendChild(summary);
+
+        const safetyNote = document.createElement("p");
+        safetyNote.textContent =
+            "Only the generated root files and scripts are eligible. The source snapshot is never copied. " +
+            "Existing conflicts are unchecked and require explicit overwrite approval; backups are created first.";
+        safetyNote.style.cssText = "color:#93a4bb;font-size:12px;line-height:1.5;margin-bottom:12px;";
+        previewResult.appendChild(safetyNote);
+
+        const selections = [];
+        (preview.files || []).forEach(file => {
+            const card = document.createElement("details");
+            card.style.cssText =
+                "margin:8px 0;padding:10px;border:1px solid #263650;border-radius:7px;background:#101a2b;";
+
+            const heading = document.createElement("summary");
+            heading.style.cssText = "cursor:pointer;color:#e2e8f0;font-size:13px;";
+            heading.textContent =
+                file.path + " · " + String(file.status || "unknown").toUpperCase() +
+                " · " + file.bytes + " bytes";
+            card.appendChild(heading);
+
+            const choice = document.createElement("label");
+            choice.style.cssText =
+                "display:flex;gap:8px;align-items:center;margin-top:10px;color:#cbd5e1;font-size:12px;";
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.disabled = file.status === "unchanged";
+            checkbox.checked = file.status === "create";
+            const choiceText = document.createElement("span");
+            choiceText.textContent = file.status === "conflict"
+                ? "Overwrite existing file (a backup will be created)"
+                : file.status === "unchanged"
+                    ? "Already matches the generated file"
+                    : "Include this new file in the approved apply";
+            choice.append(checkbox, choiceText);
+            card.appendChild(choice);
+
+            const content = document.createElement("pre");
+            content.textContent = file.status === "conflict"
+                ? (file.diff || "No text diff is available for this file.")
+                : (file.content_preview || "No content preview is available.");
+            content.style.cssText =
+                "margin-top:10px;padding:10px;max-height:320px;overflow:auto;" +
+                "white-space:pre-wrap;overflow-wrap:anywhere;background:#080f1d;" +
+                "border:1px solid #263650;border-radius:6px;color:#cbd5e1;" +
+                "font-size:11px;line-height:1.5;";
+            card.appendChild(content);
+
+            if (file.content_truncated) {
+                const truncated = document.createElement("p");
+                truncated.textContent = "Content preview is truncated. The full file will be applied after approval.";
+                truncated.style.cssText = "color:#fbbf24;font-size:11px;margin-top:6px;";
+                card.appendChild(truncated);
+            }
+
+            selections.push({ file, checkbox });
+            previewResult.appendChild(card);
+        });
+
+        const applyButton = document.createElement("button");
+        applyButton.type = "button";
+        applyButton.textContent = "Approve Selected Files & Apply";
+        applyButton.style.cssText =
+            "margin-top:12px;padding:9px 14px;background:#0f766e;color:white;border:0;border-radius:6px;cursor:pointer;font-weight:600;";
+        applyButton.addEventListener("click", async () => {
+            const approvedFiles = selections
+                .filter(item => item.checkbox.checked)
+                .map(item => item.file.path);
+            const overwriteFiles = selections
+                .filter(item => item.checkbox.checked && item.file.status === "conflict")
+                .map(item => item.file.path);
+
+            if (!approvedFiles.length) {
+                applyStatus.textContent = "Select at least one new file or explicitly approved overwrite.";
+                return;
+            }
+
+            const confirmation =
+                "Apply " + approvedFiles.length + " selected file(s) to " + (preview.repository || "this repository") + "?" +
+                (overwriteFiles.length
+                    ? "\\n\\n" + overwriteFiles.length +
+                      " existing file(s) will be overwritten only after backups are created."
+                    : "\\n\\nNo existing files will be overwritten.");
+            if (!window.confirm(confirmation)) return;
+
+            applyButton.disabled = true;
+            applyButton.textContent = "Applying approved files...";
+            applyStatus.textContent = "Checking preview freshness and creating backups...";
+            try {
+                const applyResponse = await fetch(
+                    "/api/repositories/" + repo.id + "/apply-configs",
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            preview_id: preview.preview_id,
+                            approved_files: approvedFiles,
+                            overwrite_files: overwriteFiles
+                        })
+                    }
+                );
+                const applied = await applyResponse.json();
+                if (!applyResponse.ok || applied.status !== "success") {
+                    throw new Error(applied.error || "Approved apply failed.");
+                }
+                applyStatus.textContent =
+                    applied.message +
+                    (applied.backup_directory
+                        ? " Backups: " + applied.backup_directory
+                        : " No existing files needed backup.");
+                applyStatus.style.color = "#4ade80";
+                applyButton.textContent = "Apply Completed";
+                activeConfigPreview = null;
+            } catch (error) {
+                applyStatus.textContent = error.message || "Apply failed.";
+                applyStatus.style.color = "#fb7185";
+                applyButton.disabled = false;
+                applyButton.textContent = "Approve Selected Files & Apply";
+            }
+        });
+
+        const applyStatus = document.createElement("p");
+        applyStatus.style.cssText = "margin-top:10px;color:#93a4bb;font-size:12px;overflow-wrap:anywhere;";
+        previewResult.append(applyButton, applyStatus);
+        previewButton.textContent = "Refresh Generated File Preview";
+    } catch (error) {
+        previewResult.replaceChildren();
+        previewResult.textContent = error.message || "Preview failed.";
+        previewResult.style.color = "#fb7185";
+    } finally {
+        previewButton.disabled = false;
+        if (previewButton.textContent === "Preparing preview...") {
+            previewButton.textContent = "Preview & Review Generated Files";
+        }
     }
 });
 
@@ -724,6 +903,7 @@ runPipelineButton.addEventListener("click", async () => {
         detectButton,
         checkoutButton,
         configButton,
+        previewButton,
         testButton,
         buildButton,
         imageBuildButton,
@@ -934,6 +1114,7 @@ removeRepositoryButton.addEventListener("click", async () => {
     detectButton,
     checkoutButton,
     configButton,
+    previewButton,
     testButton,
     buildButton,
     imageBuildButton,
@@ -951,6 +1132,7 @@ details.append(
     detectionResult,
     checkoutResult,
     configResult,
+    previewResult,
     testResult,
     buildResult,
     imageBuildResult,
