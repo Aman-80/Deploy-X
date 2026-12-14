@@ -179,8 +179,11 @@ def build_image():
                     "label": "Preserve previous image",
                     "command": (
                         "docker exec deployx-worker-api docker image tag "
-                        + image_tag + " " + (previous_image["image"] if previous_image else versioned_image)
+                        + image_tag + " " + previous_image["image"]
+                        if previous_image
+                        else "No previous image was present; no preservation command was run."
                     ),
+                    "copyable": bool(previous_image),
                     "status": "success" if previous_image else "skipped",
                     "executed": bool(previous_image),
                     "result": (
