@@ -98,6 +98,31 @@ def _ensure_directory_without_symlinks(root: Path, relative_parent: PurePosixPat
     return current
 
 
+def _merge_gitignore(existing_text: str, generated_text: str) -> str:
+    """Add DeployX ignore rules without discarding repository-specific rules."""
+    existing_lines = existing_text.splitlines()
+    generated_lines = generated_text.splitlines()
+    existing_set = {line for line in existing_lines if line.strip()}
+    additions = [
+        line for line in generated_lines
+        if line.strip() and line not in existing_set
+    ]
+    if not additions:
+        return existing_text
+
+    merged_lines = list(existing_lines)
+    if merged_lines and merged_lines[-1].strip():
+        merged_lines.append("")
+    merged_lines.append("# DeployX generated rules")
+    merged_lines.extend(additions)
+    return "\n".join(merged_lines) + "\n"
+
+
+def _diff_display_lines(value: str) -> list[str]:
+    """Normalize diff display line endings without changing applied file bytes."""
+    return [line + "\n" for line in value.splitlines()]
+
+
 def _read_generated_files(bundle_root: Path) -> dict[str, str]:
     if bundle_root.is_symlink() or not bundle_root.is_dir():
         raise PreviewError("Generated bundle directory is missing or unsafe.", 404)
@@ -191,24 +216,46 @@ def create_preview(
         if target.is_symlink():
             raise PreviewError(f"Refusing to inspect symbolic link: {safe_relative}", 409)
 
-        proposed_bytes = proposed.encode("utf-8")
         if target.exists() and not target.is_file():
             raise PreviewError(f"Target path is not a regular file: {safe_relative}", 409)
         before_bytes = target.read_bytes() if target.is_file() else None
+        proposed_bytes = proposed.encode("utf-8")
+        merge_gitignore = False
+
         if before_bytes is not None:
             try:
                 before_text = before_bytes.decode("utf-8")
             except UnicodeDecodeError:
                 before_text = "[Existing file is binary or not UTF-8.]"
+
             before_hash = _sha256(before_bytes)
-            status = "unchanged" if before_bytes == proposed_bytes else "conflict"
+            if relative == ".gitignore" and before_text != "[Existing file is binary or not UTF-8.]":
+                merged_text = _merge_gitignore(before_text, proposed)
+                merge_gitignore = merged_text != before_text
+                if merge_gitignore:
+                    proposed = merged_text
+                    proposed_bytes = proposed.encode("utf-8")
+                else:
+                    proposed_bytes = before_bytes
+
+            if before_bytes == proposed_bytes:
+                status = "unchanged"
+            elif merge_gitignore:
+                status = "merge"
+            else:
+                status = "conflict"
+
             diff = "".join(difflib.unified_diff(
-                before_text.splitlines(keepends=True),
-                proposed.splitlines(keepends=True),
+                _diff_display_lines(before_text),
+                _diff_display_lines(proposed),
                 fromfile=f"existing/{safe_relative}",
                 tofile=f"generated/{safe_relative}",
                 n=3,
             ))
+            if before_text and not before_text.endswith(("\\n", "\\r")):
+                diff += "\\ No newline at end of existing file\n"
+            if proposed and not proposed.endswith(("\\n", "\\r")):
+                diff += "\\ No newline at end of generated file\n"
             if len(diff) > 20_000:
                 diff = diff[:20_000] + "\n... diff truncated at 20 KB ...\n"
         else:
@@ -377,7 +424,7 @@ def apply_preview(
                 target,
                 item["content"].encode("utf-8"),
                 current_bytes,
-                status == "conflict",
+                status in {"conflict", "merge"},
                 original_mode,
             ))
         snapshot["applying"] = True
