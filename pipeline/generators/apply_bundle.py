@@ -27,6 +27,7 @@ MAX_FILE_BYTES = 1_000_000
 
 ALLOWED_ROOT_FILES = {
     "Dockerfile",
+    ".dockerignore",
     "docker-compose.yml",
     "Jenkinsfile",
     "nginx.conf",
