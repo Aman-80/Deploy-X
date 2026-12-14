@@ -13,6 +13,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import tempfile
 import threading
 import time
@@ -297,7 +298,7 @@ def apply_preview(
         if snapshot.get("applying"):
             raise PreviewError("This preview is already being applied.", 409)
 
-        planned: list[tuple[str, Path, bytes, bytes | None, bool]] = []
+        planned: list[tuple[str, Path, bytes, bytes | None, bool, int]] = []
         for relative in selected:
             item = files[relative]
             before_hash = item["before_hash"]
@@ -324,27 +325,30 @@ def apply_preview(
                     f"Repository changed after preview; create a new preview for: {relative}",
                     409,
                 )
+            original_mode = stat.S_IMODE(target.stat().st_mode) if current_bytes is not None else 0o644
             planned.append((
                 relative,
                 target,
                 item["content"].encode("utf-8"),
                 current_bytes,
                 status == "conflict",
+                original_mode,
             ))
         snapshot["applying"] = True
 
     backups: list[str] = []
-    written: list[tuple[Path, bytes | None]] = []
+    backup_paths: dict[Path, Path] = {}
+    written: list[tuple[Path, bytes | None, Path | None]] = []
     try:
-        for relative, target, content, previous, is_overwrite in planned:
+        for relative, target, content, previous, is_overwrite, original_mode in planned:
             if is_overwrite and previous is not None:
                 backup_path = backup_root.joinpath(*PurePosixPath(relative).parts)
                 backup_path.parent.mkdir(parents=True, exist_ok=True)
-                with backup_path.open("xb") as backup_file:
-                    backup_file.write(previous)
+                shutil.copy2(target, backup_path)
+                backup_paths[target] = backup_path
                 backups.append(str(backup_path.relative_to(root)).replace(os.sep, "/"))
 
-        for relative, target, content, previous, is_overwrite in planned:
+        for relative, target, content, previous, is_overwrite, original_mode in planned:
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.parent.is_symlink() or target.is_symlink():
                 raise PreviewError(f"Target changed to a symbolic link during apply: {relative}", 409)
@@ -357,23 +361,24 @@ def apply_preview(
                     handle.write(content)
                     handle.flush()
                     os.fsync(handle.fileno())
+                os.chmod(temporary_name, original_mode)
                 os.replace(temporary_name, target)
             finally:
                 if os.path.exists(temporary_name):
                     os.unlink(temporary_name)
-            written.append((target, previous))
+            written.append((target, previous, backup_paths.get(target)))
 
     except Exception:
-        for target, previous in reversed(written):
+        for target, previous, backup_path in reversed(written):
             try:
                 if previous is None:
                     target.unlink(missing_ok=True)
+                elif backup_path is not None and backup_path.is_file():
+                    shutil.copy2(backup_path, target)
                 else:
                     target.write_bytes(previous)
             except OSError:
                 pass
-        if backup_root.exists():
-            shutil.rmtree(backup_root, ignore_errors=True)
         with _PREVIEWS_LOCK:
             if preview_id in _PREVIEWS:
                 _PREVIEWS[preview_id]["applying"] = False
