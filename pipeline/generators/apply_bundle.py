@@ -37,6 +37,8 @@ ALLOWED_ROOT_FILES = {
     "Makefile",
     "DEPLOYMENT-README.md",
 }
+ALTERNATE_COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml")
+
 ALLOWED_SCRIPT_FILES = {
     "scripts/validate.sh",
     "scripts/test.sh",
@@ -164,6 +166,16 @@ def create_preview(
     generated = _read_generated_files(bundle)
     file_entries: list[dict[str, Any]] = []
     snapshots: dict[str, dict[str, Any]] = {}
+    alternate_compose_files = []
+    for compose_name in ALTERNATE_COMPOSE_FILES:
+        compose_path = root / compose_name
+        if compose_path.is_symlink():
+            raise PreviewError(
+                f"Existing Compose configuration is a symbolic link: {compose_name}",
+                409,
+            )
+        if compose_path.exists():
+            alternate_compose_files.append(compose_name)
 
     for relative, proposed in sorted(generated.items()):
         safe_relative = _validate_relative_path(relative)
@@ -198,10 +210,21 @@ def create_preview(
             status = "create"
             diff = ""
 
+        reason = None
+        if relative == "docker-compose.yml" and alternate_compose_files:
+            status = "blocked"
+            reason = (
+                "Other Compose file(s) already exist: "
+                + ", ".join(alternate_compose_files)
+                + ". Resolve or rename those files, then create a fresh preview "
+                "before applying docker-compose.yml."
+            )
+
         snapshots[safe_relative] = {
             "content": proposed,
             "before_hash": before_hash,
             "status": status,
+            "reason": reason,
         }
         content_preview = proposed
         content_truncated = len(content_preview) > 20_000
@@ -215,6 +238,7 @@ def create_preview(
             "content_truncated": content_truncated,
             "bytes": len(proposed_bytes),
             "recommended": status == "create",
+            "reason": reason,
         })
 
     preview_id = uuid.uuid4().hex
@@ -239,7 +263,7 @@ def create_preview(
 
     counts = {
         status: sum(1 for item in file_entries if item["status"] == status)
-        for status in ("create", "unchanged", "conflict")
+        for status in ("create", "unchanged", "conflict", "blocked")
     }
     return {
         "status": "success",
@@ -317,6 +341,8 @@ def apply_preview(
             item = files[relative]
             before_hash = item["before_hash"]
             status = item["status"]
+            if status == "blocked":
+                raise PreviewError(item.get("reason") or f"Generated file is blocked: {relative}", 409)
             if status == "unchanged":
                 continue
             if status == "conflict" and relative not in overwrites:
