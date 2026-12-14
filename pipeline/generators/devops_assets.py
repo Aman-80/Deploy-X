@@ -158,7 +158,11 @@ set -Eeuo pipefail
 ROOT_DIR="$(cd "$(dirname "${{BASH_SOURCE[0]}}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-IMAGE="${{DEPLOYX_IMAGE:-deployx/{image_name}:generated}}"
+IMAGE="$(docker compose config --images | sed -n '1p')"
+if [[ -z "$IMAGE" ]]; then
+    echo "Could not resolve the application image from Docker Compose." >&2
+    exit 1
+fi
 docker image inspect "$IMAGE" >/dev/null 2>&1 || {{
     echo "Image not found: $IMAGE" >&2
     echo "Run 'bash scripts/build.sh' before deployment." >&2
@@ -173,8 +177,17 @@ echo "Deployment started. Run 'bash scripts/healthcheck.sh' to verify readiness.
     healthcheck = f'''#!/usr/bin/env bash
 set -Eeuo pipefail
 
-PORT="${{DEPLOYX_HOST_PORT:-{host_port}}}"
-HEALTH_PATH="${{DEPLOYX_HEALTHCHECK_PATH:-/}}"
+SERVICE="app"
+if docker compose config --services | grep -qx nginx; then
+    SERVICE="nginx"
+fi
+PUBLISHED_PORT="$(docker compose port "$SERVICE" 80 2>/dev/null | tail -n 1 || true)"
+if [[ -n "$PUBLISHED_PORT" ]]; then
+    PORT="${PUBLISHED_PORT##*:}"
+else
+    PORT="${DEPLOYX_HOST_PORT:-{host_port}}"
+fi
+HEALTH_PATH="${DEPLOYX_HEALTHCHECK_PATH:-/}"
 
 case "$PORT" in
     ""|*[!0-9]*) echo "DEPLOYX_HOST_PORT must be numeric." >&2; exit 1 ;;
@@ -231,7 +244,10 @@ docker image inspect "$ROLLBACK_IMAGE" >/dev/null 2>&1 || {
 
 export DEPLOYX_IMAGE="$ROLLBACK_IMAGE"
 docker compose up -d --no-build app
-docker compose ps app
+if docker compose config --services | grep -qx nginx; then
+    docker compose restart nginx
+fi
+docker compose ps
 bash scripts/healthcheck.sh
 echo "Rollback image started and passed the configured HTTP health check."
 '''
