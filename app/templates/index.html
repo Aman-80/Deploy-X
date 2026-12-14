@@ -651,7 +651,7 @@ previewButton.addEventListener("click", async () => {
             const confirmation =
                 "Apply " + approvedFiles.length + " selected file(s) to " + (preview.repository || "this repository") + "?" +
                 (overwriteFiles.length
-                    ? "\\n\\n" + overwriteFiles.length +
+                    ? "\n\n" + overwriteFiles.length +
                       " existing file(s) will be overwritten only after backups are created."
                     : "\\n\\nNo existing files will be overwritten.");
             if (!window.confirm(confirmation)) return;
