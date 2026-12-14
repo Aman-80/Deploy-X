@@ -734,6 +734,7 @@ def _write_deployment_readme(
 
 ## Generated files
 - `Dockerfile`: generated container build instructions.
+- `.dockerignore`: excludes secrets, caches and local files when the reviewed Compose configuration is applied to the repository root.
 - `docker-compose.yml`: application service and published port mapping.
 - `Jenkinsfile`: Linux-first Jenkins pipeline with preflight checks, two approval gates, build, deployment and endpoint verification.
 - `source/`: separate source snapshot used as the Docker build context.
