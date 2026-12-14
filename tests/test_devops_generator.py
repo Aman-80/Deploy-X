@@ -137,5 +137,63 @@ class DevOpsAssetTests(unittest.TestCase):
             )
 
 
+    def test_flask_project_generates_reverse_proxy_environment_and_persistent_storage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "flask-demo"
+            bundle = Path(directory) / "generated"
+            root.mkdir()
+            app_source = (
+                'import os\\n'
+                'from flask import Flask\\n'
+                'app = Flask(__name__)\\n'
+                'DB_PATH = "/data/app.db"\\n'
+                'DATABASE_URL = os.getenv("DATABASE_URL")\\n'
+                'PORT = int(os.getenv("PORT", "5000"))\\n'
+                '@app.route("/")\\n'
+                'def home():\\n'
+                '    return "hello"\\n'
+            )
+            (root / "app.py").write_text(app_source, encoding="utf-8")
+            (root / "requirements.txt").write_text("Flask\\n", encoding="utf-8")
+            (root / ".env").write_text(
+                "DATABASE_URL=must-not-be-copied\\n",
+                encoding="utf-8",
+            )
+
+            result = generate_configs(
+                project_path=str(root),
+                output_path=str(bundle),
+                detection={
+                    "project_type": "python",
+                    "framework": "Flask",
+                    "entry_point": "app.py",
+                    "recommendations": [],
+                },
+            )
+
+            compose = (bundle / "docker-compose.yml").read_text(encoding="utf-8")
+            nginx = (bundle / "nginx.conf").read_text(encoding="utf-8")
+            dockerfile = (bundle / "source" / "Dockerfile").read_text(encoding="utf-8")
+            env_example = (bundle / ".env.example").read_text(encoding="utf-8")
+
+            self.assertEqual(result["status"], "success")
+            self.assertIn('image: "${DEPLOYX_IMAGE:-deployx/flask-demo:generated}"', compose)
+            self.assertIn('      - "5000"', compose)
+            self.assertIn('DATABASE_URL: "${DATABASE_URL:-}"', compose)
+            self.assertIn('PORT: "${PORT:-5000}"', compose)
+            self.assertIn("app-data:/data", compose)
+            self.assertIn("app-data:", compose)
+            self.assertIn('proxy_pass http://app:5000;', nginx)
+            self.assertIn('proxy_set_header X-Forwarded-For', nginx)
+            self.assertIn('CMD ["gunicorn"', dockerfile)
+            self.assertIn("USER app", dockerfile)
+            self.assertIn("mkdir -p /data", dockerfile)
+            self.assertIn("DATABASE_URL=CHANGE_ME", env_example)
+            self.assertFalse((bundle / "source" / ".env").exists())
+            self.assertEqual((root / "app.py").read_text(encoding="utf-8"), app_source)
+            self.assertFalse(result["application_code_executed"])
+            self.assertFalse(result["build_or_deploy_executed"])
+
+
 if __name__ == "__main__":
     unittest.main()
