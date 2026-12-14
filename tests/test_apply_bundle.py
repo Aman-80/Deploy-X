@@ -66,6 +66,15 @@ class ApplyBundleTests(unittest.TestCase):
         )
         self.assertIn("context: .", compose_preview["content_preview"])
         self.assertNotIn("context: ./source", compose_preview["content_preview"])
+        readme_preview = next(
+            item for item in preview["files"]
+            if item["path"] == "DEPLOYMENT-README.md"
+        )
+        self.assertIn(
+            "applied Compose file builds from the repository root",
+            readme_preview["content_preview"],
+        )
+        self.assertNotIn("- `source/`:", readme_preview["content_preview"])
         self.assertFalse((self.repository / "Dockerfile").exists())
         self.assertFalse((self.repository / "source").exists())
 
