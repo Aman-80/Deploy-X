@@ -50,6 +50,17 @@ _PREVIEWS: dict[str, dict[str, Any]] = {}
 _PREVIEWS_LOCK = threading.Lock()
 
 
+def invalidate_previews(repository: str) -> None:
+    """Invalidate outstanding approval tokens for one repository."""
+    with _PREVIEWS_LOCK:
+        stale = [
+            key for key, value in _PREVIEWS.items()
+            if value["repository"] == repository
+        ]
+        for key in stale:
+            _PREVIEWS.pop(key, None)
+
+
 class PreviewError(ValueError):
     """A safe, actionable preview/apply validation error."""
 
@@ -215,6 +226,9 @@ def create_preview(
         ]
         for key in expired:
             _PREVIEWS.pop(key, None)
+        for key, value in list(_PREVIEWS.items()):
+            if value["repository"] == repository:
+                _PREVIEWS.pop(key, None)
         _PREVIEWS[preview_id] = {
             "repository": repository,
             "root": str(root),
