@@ -34,6 +34,10 @@ class WorkerPreviewApiTests(unittest.TestCase):
             "FROM python:3.12-slim\n",
             encoding="utf-8",
         )
+        (self.bundle / ".dockerignore").write_text(
+            ".git\n.env\n.env.*\n",
+            encoding="utf-8",
+        )
         (self.bundle / "docker-compose.yml").write_text(
             "services:\n"
             "  app:\n"
@@ -83,7 +87,7 @@ class WorkerPreviewApiTests(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertEqual(preview["status"], "success")
-        self.assertEqual(preview["summary"]["create"], 3)
+        self.assertEqual(preview["summary"]["create"], 4)
         self.assertTrue(preview["preview_id"])
 
         status, applied = self.post_json(
