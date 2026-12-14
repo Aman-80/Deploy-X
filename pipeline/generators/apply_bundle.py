@@ -252,9 +252,9 @@ def create_preview(
                 tofile=f"generated/{safe_relative}",
                 n=3,
             ))
-            if before_text and not before_text.endswith(("\\n", "\\r")):
+            if before_text and not before_text.endswith(("\n", "\r")):
                 diff += "\\ No newline at end of existing file\n"
-            if proposed and not proposed.endswith(("\\n", "\\r")):
+            if proposed and not proposed.endswith(("\n", "\r")):
                 diff += "\\ No newline at end of generated file\n"
             if len(diff) > 20_000:
                 diff = diff[:20_000] + "\n... diff truncated at 20 KB ...\n"
